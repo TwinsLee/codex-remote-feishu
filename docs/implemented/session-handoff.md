@@ -1,0 +1,166 @@
+# 本机与 maimai 运维及开发交接
+
+> Type: `implemented`
+> Updated: `2026-12-02`
+> Summary: 两机已部署 d9b8d096，记录长连接与原生建议联网修复、验收证据、操作边界和后续入口。
+
+## 1. 接续时先读
+
+这是本轮工作的交接入口和状态快照，不是升级指令。北京时间 2026-12-02 18:25 再次只读核对时，两机均健康，已有业务 turn 运行；不要因为重开会话再重启或重新部署。
+
+1. 进入 `~/projects/codex-remote-feishu-fast`，读本文件与该工作树的 `AGENTS.md`。
+2. 执行 `git status --short`、`bash scripts/dev/worktree-facts.sh`；版本和 PID 都是快照，需要时只读复核。
+3. 默认等待用户的新任务。当前没有待执行的升级、网络调整或业务会话切换。
+
+Git 布局需要特别注意：`~/projects/codex-remote-feishu` 的 Git 元数据标为 bare，目录内残留文件不是当前工作树。实际源码在 `codex-remote-feishu-fast`；旧 `codex-remote-feishu-v2.1.3` 工作树也不是当前部署源码。
+
+| 对象 | 已核对的值 |
+| --- | --- |
+| 当前源码分支 | `fix/prediction-pac-proxy` |
+| 部署源码提交 | `d9b8d096a348b67a4b25c286ecb5a0ef7a95b4fe` |
+| 已推送位置 | `origin/feat/feishu-fast-status`，用户 fork `TwinsLee/codex-remote-feishu` |
+| 二进制构建身份 | `fix/prediction-pac-proxy@d9b8d096`，版本标签仍为 `dev` |
+| 两机同一二进制 SHA-256 | `08fc878c2ebafe562f5f9f8ddd9100bc9a6ed0c8d927eb42448ae2b309fdc964` |
+| 实测的 Remote 托管官方 Codex | `codex-cli 0.173.0` |
+
+本文件的后续文档提交会让源码 HEAD 领先部署提交；仅文档变化不需要重建或重启。不要只凭 `dev` 标签判断二进制版本，也不要把终端 npm Codex、桌面内置 Codex 与 Remote 托管 Codex 混为一谈。
+
+## 2. 用户要求与操作边界
+
+- 全部操作默认后台 CLI/API，不操纵前台浏览器或应用，不影响用户使用本机。
+- 升级按严格二进制替换处理：保留配置、凭据、CLI 选择、安装元数据、LaunchAgent plist 以及实际加载环境。普通安装脚本可能重写 PATH，不能把重新安装当作等价操作。
+- 先核对主机、运行身份和空闲；活跃/排队 turn、待输入/确认、headless 过渡等都要检查。不得打断业务，禁止同一 daemon 重叠 stop/start/bootstrap。
+- 不改全局 Codex 配置、`respect_system_proxy`、CC Switch、系统代理、PAC、VPN、隧道或其他服务。网络变化必须先向用户说明并取得对应授权。
+- 本机网络的用户说明在 `~/.openclaw/workspace/notes/projects/本机稳定翻墙方案.md`；后续排查先读其当前版本，不把问题简化成只支持一种 PAC。
+- maimai 的卡顿取证、队列/steer 日志、网络抓包需要保留；不能拿本机 plist/配置覆盖 maimai。
+- 用户两机都会切换两个 GPT 账号，希望两账号的下一句建议设置一致；本轮未写这些偏好。未来核对必须按 native 当前身份和桌面 owner 绑定，不能把某个账号缓存套给另一账号。
+- 建议功能除飞书展示/编辑层外，遵循官方桌面保存的开关、官方提示词、模型/effort、采样率和 policy。不自拟提示词、不强制生成、不自建替代推理 turn。
+- 不为验收切换承载当前对话的 workspace；切走会断开本会话。独立测试使用隔离临时线程，真实飞书点击验收需标明目标对话。
+- 仅在明确要求时创建 Codex Goal；交接和制定计划不构成授权。
+
+## 3. 本轮问题与最终实现
+
+### 3.1 飞书长连接：不是普通回复丢失
+
+用户提供的 maimai 平台记录：同一事件 `dcc14c3f67106bd8544975772bd4c9e3` 在 2026-12-02 14:16:11 和 14:16:26 两次失败，耗时 5/6 ms，`errorInfo="app not online"`、`httpCode=0`；14:21:26 第二次重试成功。
+
+这两次失败发生在平台认为应用离线的投递阶段，不能解释成 Codex 已执行、仅回复发送失败。平台详情也不能单独证明每次离线的唯一成因。
+
+`1a62c457` 修复了本地长连接没有及时识别失联的路径：
+
+- 建连立即发协议 ping，写入和等待回应有界；有效响应/事件确认可达，业务 handler 与协议接收解耦。
+- 串行业务分发队列跨传输重连保留；失联只关闭当前 WebSocket，由既有重试流程重连。
+- 不重建 gateway generation，不重置 lane/dedupe，不清 workspace/thread/queue/claim。
+- 补充 `received`、分发和 ACK 诊断关联；旧连接未开始处理的帧不 ACK，交由飞书正常重试。
+
+行为基线见 [远程面状态机 §2.4](../general/remote-surface-state-machine.md#24-飞书长连接活性与-surface-生命周期分离)。修复不能改变平台已排定的重试时间，也不主动拉历史或重放命令。以后仍需按平台事件与本机 received/ACK 对照，不能仅凭 `connected` 宣称消息送达。
+
+### 3.2 下一句建议：两个准备 HTTP 请求没有跟上系统网络
+
+普通 Codex turn 走官方 native CLI；建议准备还要请求 `/wham/predictions/config` 与 `/wham/statsig/bootstrap`。旧 Go HTTP/macOS 代理解析路径拒绝 PAC，且只选择一个代理，无法完整保留系统回退链，所以可能普通会话正常、建议失败。
+
+`d9b8d096` 的最终改动只涉及 wrapper 网络实现、相应测试与协议文档：
+
+- macOS 使用系统自带 `/usr/bin/osascript` + JXA/Foundation `NSURLConnectionDataDelegate`；系统负责固定代理、PAC、排除项、直连和回退。其他平台仍用原 Go HTTP 客户端。
+- 不自行解析代理、不新增选路/重试策略，不设三秒 PAC 查询上限。
+- 公开 delegate 拒绝重定向并保留原始状态/响应体；默认 TLS 校验，关闭共享 cookie/cache/已保存 HTTP 凭据。
+- 认证数据仅经私有 stdin/stdout 传递，不写 argv、环境、临时文件或错误日志。取消会终止所拥有的 helper。
+- 原官方提示词、偏好、sampling、moderation 与 `thread/sample` 生成路径未替换。
+
+当前源码：`internal/app/wrapper/prediction_system_proxy.go`、`prediction_system_proxy_test.go`、`prediction_system_proxy_darwin_test.go`。规范见 [relay 协议 §5.4.3](../general/relay-protocol-spec.md)。
+
+### 3.3 与师兄实现、桌面依赖的关系
+
+- 用户提供的师兄反馈：旧下一句建议 PR 因与 macOS 绑定过多而关闭，师兄另做了平台通用实现。
+- 本轮已对照其实现结构；检查时其采样使用项目内提示词，不满足用户要求的官方动态 prompt/prefs。没有静默替换为该路径。若未来合并上游，必须重新检查差异。
+- 实测时官方稳定 `0.173.0` 和当时桌面 alpha 的完整 `thread/prediction/request` 尚不可用；不能声称现在已能直接借道完整官方预测服务。
+- 当前不要求桌面进程保持运行，但既有的桌面安装元数据和保存的偏好依赖仍在；不能宣传为完全不需要安装桌面。
+
+## 4. 两机部署与验收快照
+
+均已完成本次升级。maimai 首次等待 30 分钟仍忙，安全退出且未替换；随后独立后台 monitor 等待空闲，再捕获当时会话选择并升级，避免使用等待前的旧快照。maimai 在北京时间 **18:22:28** 完成 workflow 和建议复测。
+
+| 项目 | 本机 twinslee | maimai |
+| --- | --- | --- |
+| 最后只读复核 | 2026-12-02 18:25:56 | 2026-12-02 18:25:57 |
+| daemon PID（快照） | `35185` | `2907` |
+| binary / running fingerprint | 均匹配上述 SHA | 均匹配上述 SHA |
+| gateway | 4/4 connected | 8/8 connected |
+| 原选择恢复 | 2 个 surface | 3 个 surface |
+| 健康端点 | 通过 | 通过 |
+| 部署后建议隔离测试 | exit 0 | exit 0 |
+| 稳定性观察 | 150 秒通过 | 150 秒通过 |
+
+两机 `verification.json` 七项检查均为 true：文件匹配候选、新 PID、运行身份匹配、config/plist/install metadata 未变、加载环境未变、诊断服务 PID 未变、健康/连接/选择恢复。另有全局 Codex 配置与系统代理未变检查均为 true。
+
+部署后再次用相同托管 Codex `0.173.0` 在隔离线程验证官方 config/bootstrap、原生 sample 和非空建议，配置散列未变。不是伪造飞书回调；不等于在本轮重新逐一点击了所有飞书功能。此前用户已实机验收建议卡采用、编辑、发送链路；本轮网络修复未改变该链路。
+
+后台等待/部署任务已结束并自行卸载：`com.twinslee.prediction-native-maimai-idle-20261202` 和先前 `com.twinslee.prediction-native-maimai-20261202` 均不存在。不要再启动这些任务。
+
+## 5. 持久证据与取证入口
+
+私有证据已从可能清理的临时目录归档到本机：
+
+`~/.local/share/codex-remote/handoffs/2026-12-02-native-prediction/`
+
+- `manifest.json`：候选/前版本 SHA、源码提交、构建分支。
+- `local-acceptance-and-live.json`、`maimai-acceptance-and-live.json`：部署原始验收报告与最后只读核对的精简状态。
+- `local-verification.json`、`local-post-deploy-prediction.json`：本机部署/建议报告。
+- `pre-deployment-verification.json`：**部署前**测试结果，里面 `deployed=false` 是当时快照，不能覆盖最终报告。
+- `test-evidence-summary.txt`：原测试日志末尾及日志 SHA，不将凭据或业务对话写入仓库。
+- `deploy-local.py`、`deploy-maimai.py`、`upgrade-workflow.py`、`wait-maimai-idle.py`：本轮私有部署工具，仅为取证保留，**不可直接重跑**。
+- `archive-sha256.json`：归档文件散列索引。
+
+maimai 的原始备份/完整部署报告仍在远端：
+
+`~/.local/share/codex-remote/upgrade-backups/prediction-native-idle-20261202-641e9c0f/`
+
+`verification.json`、`post-deploy-prediction.json`、`workflow.json`、`idle-monitor.json` 分别证明部署、建议测试、流程与等待器最终状态。旧未部署尝试在同级 `prediction-native-20261202-15e325ad`，不要把它的 busy/停止状态误当最新结果。
+
+原本机临时目录仅为补充，不是交接的唯一依赖：
+
+`/var/folders/4d/yts0kbn91h76yg0bl1b2nqxc0000gn/T/prediction-pac-20261202-mpua4u9g`
+
+该目录可能含私有配置备份/日志，禁止整目录提交、公开或作为同事安装包。
+
+读取运行状态默认仅用无代理 localhost GET `/healthz`、`/v1/status` 和 `~/.local/state/codex-remote/codex-remote-relayd.identity.json`。不要输出完整 status、token 或业务消息；先过滤身份、连接数、活动数。maimai 用 SSH alias `maimai`，先核对主机身份。
+
+## 6. 测试、审阅与边界
+
+部署源码已完成的验证：
+
+- 原生 HTTP focused tests、wrapper 包测试、301 跳转与同账号 token refresh 测试通过。
+- 覆盖字节/状态保留、301/302/303/307/308 不跟随、Bearer/no-challenge 401 不额外重发、同账号刷新、cookie/cache 隔离、取消回收 helper、不可信 TLS 拒绝。
+- Linux amd64 交叉编译通过，部署前 `pre-commit` 通过；独立 review model 审阅结论 PASS。
+- 初次 `go test -p 2 ./...` 只有 daemon 的 `TestAdminRuntimeRequirementsFailWhenCodexPointsBackToCurrentBinary` 失败：测试进程 PATH 含真实 `~/.opencode/bin`，与用例的隔离预期冲突。其他包通过；仅从测试进程 PATH 排除 OpenCode 后 daemon 包通过。没有为此修改源码、全局 PATH 或服务环境。不能写成“原环境完整套件一次全绿”。
+- 两机升级前后真实隔离建议测试均通过；本机为实际 PAC 环境，maimai 为当时系统直连环境。没有切换用户全局网络来做矩阵测试。
+
+仍然存在、不是本轮未收尾 bug 的边界：
+
+- `NSURLConnection` 是公开但已弃用 API，未来 macOS/SDK 变化需要复核。
+- 仅支持官方 ChatGPT Bearer 准备请求；Basic/Digest 认证挑战可能导致系统重发，不能用作通用 HTTP auth 客户端。
+- 系统负责 PAC/回退，不承诺“绝不直连”。已有 NSURLSession 模拟回退实验仅是辅助证据，不能冒充当前 NSURLConnection 的完整端到端回退验收。
+- 当前只移植 live 完成后的建议入口；catch-up/new-thread 未接。saved preferences 不等于桌面内存配置实时全同步，官方采样/过滤也可能正常返回空建议。
+- 单独发图片/文件目前先暂存，同一用户随后文字才绑定执行；排队 reaction 也可能表示媒体暂存，`/steerall` 不能把尚未绑定的媒体当文本队列。附件“本轮实际收到”的轻量回执此前只是提议，**未实施**。
+- 桌面持有同一 thread writer 时，Remote 可能报 `already has an active writer`；用户已实测退出桌面后恢复。不要为这个预期互斥擅自杀桌面或改所有权。
+
+## 7. 保留的功能与下一次工作
+
+当前部署提交包含既有建议卡、会话恢复、卡片更新顺序/Goal 回显修复、`/access` 恢复默认文案、`/status` 会话 ID、`/fast` 速度切换、保守 stop/detach 目标校验，以及 `704e2854` 纳入的 maimai queue/steer 诊断日志。不是每项都在本轮重新实机验收；不能以本轮网络验证替代未来相关修改的回归。
+
+相关长期规范：
+
+- [队列与 steer 诊断](./queue-steer-diagnostics.md)
+- [远程面状态机](../general/remote-surface-state-machine.md)
+- [飞书卡片状态机](../general/feishu-card-ui-state-machine.md)
+- [relay 协议与建议生命周期](../general/relay-protocol-spec.md)
+
+本轮修复、两机部署和验收已收口，无待续执行操作。若用户提出新问题，先读当前状态、按事件关联找根因；若提出跟上游对齐或新 PR，则重新核对师兄当前实现、分支和 CI，不把历史 PR 讨论当成当前已验证状态。不要自动给师兄发消息/评论或发布新 PR。
+
+### 7.1 新发现的开发工具待办
+
+交接提交时发现：直接在 Git hook 中运行 `scripts/check/release-track-version.sh`，其临时测试仓库会继承 hook 的 `GIT_DIR` 等环境，可能把测试提交、README 索引和 `user.name/email` 写进真实仓库；独立运行 `pre-commit.sh` 则通过。属于测试隔离问题，尚未永久修改脚本。
+
+本次误提交未推送，已撤回；恢复真实 README 索引，清除自测写入的测试身份，沿用现有全局 Git 身份。此次提交通过私有 hook wrapper 清除 `git rev-parse --local-env-vars` 列出的环境，再执行**未改动的原仓库 hook 和全部检查**，没有跳过 guardrail。该 wrapper 随私有证据归档，不改仓库/全局 hook 配置。
+
+未来提交前应先处理或隔离此问题；不要原样重试默认 hook、不要推送 `feat: initial release plumbing` 测试提交，也不要用 `--no-verify` 绕过。这个工具待办不影响两机已部署程序，不能因此重启服务。

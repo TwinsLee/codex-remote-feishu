@@ -1,8 +1,8 @@
 # Remote Surface 核心状态机
 
 > Type: `general`
-> Updated: `2026-11-27`
-> Summary: 补充飞书停止和解除接管命令对原操作目标的校验。
+> Updated: `2026-12-02`
+> Summary: 补充桌面原生 SQLite 建议开关的只读兼容及账号隔离边界。
 > 1. visible 但 contract mismatch 的 workspace/session 仍然可见，不会再被 `/list`、`/use`、workspace recency、target picker 直接吞掉；
 > 2. 这些 mismatch 候选不会再假装“可直接接管”；
 > 3. detached `/use`、headless exact-thread restore、workspace attach、startup resume、`/mode` backend switch、`/claudeprofile`、`/codexprofile`、`/opencodeprofile` 现在都会统一先判定 `attach visible compatible / reuse managed compatible / restart managed incompatible / fresh-start matching headless / reject`，而不是各自维护平行 continuation；
@@ -1267,6 +1267,8 @@ review mode 第一版当前不是新的 route state，而是挂在 surface 上�
 退出 ChatGPT 鉴权模式或确认鉴权用户 ID / 账号 ID 发生变化时，wrapper 取消原实例的准备和采样，daemon 据此让该实例的建议和未提交草稿失效。同一用户和账号的鉴权刷新保留正在进行的采样。
 
 wrapper 在采样前和发布前核对当前用户的桌面建议开关，在采样期间按一秒周期观察已持久化的桌面开关。实例曾发布建议时，观察延续至显式失效或断开连接。发现关闭或无法验证时，取消正在准备或进行的采样。daemon 收到失效事件后，会拒绝采用该实例先前发布的建议或发送未提交编辑表单，原飞书消息保留在聊天记录中。
+
+桌面已使用 `.codex-global-state.sqlite` 时，wrapper 通过只读连接和一致性快照读取版本为 1 的原生 `settings(scope, key, value)` 表。`global` 中的账号归属标记继续按当前鉴权用户和账号校验；`electron-owner-atoms:<owner>` scope 的设置覆盖同名全局容器，`atom` scope 对应旧版 `electron-persisted-atom-state`。优先级与桌面存储重建结果一致，继续使用既有的账号设置、原生配置、旧设置及默认值判定。只有 SQLite 文件不存在时才读取旧 JSON；数据库不可读、损坏、版本不支持或账号不匹配时均不采用旧 JSON，也不强制开启建议。读取会包含已提交的 WAL 数据，不创建、迁移或改写桌面数据库及全局 Codex 配置；官方提示词、采样策略与建议提交状态不变。
 
 “采用并编辑”打开以建议为默认值的独立表单。只有点击“发送”才按工作区和输入门禁校验，随后以原实例和原 thread 为目标进入现有用户执行队列。编辑后的正文按字面发送，临时会话标记保留在正文中。需要开启新会话的跨模型组设置会让表单保留编辑内容并提示原因，交由用户调整模型或另行发送。这里的新输入指 daemon 已收到的消息或动作，不承诺监听飞书正在输入事件，也没有原生 Tab 接受行为。
 

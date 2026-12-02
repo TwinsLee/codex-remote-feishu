@@ -191,14 +191,19 @@ func readPredictionDesktopPreferences(ctx context.Context, principal predictionI
 }
 
 func readPredictionDesktopPreferencesAt(codexHome string, principal predictionIdentity) (predictionDesktopPreferences, error) {
-	// Desktop can migrate its state to native storage. The JSON file must not
-	// override an active choice we cannot verify in native storage.
-	if _, err := os.Stat(filepath.Join(codexHome, ".codex-global-state.sqlite")); !errors.Is(err, os.ErrNotExist) {
-		return predictionDesktopPreferences{}, errors.New("desktop prediction preferences unavailable in native storage")
-	}
-	raw, err := os.ReadFile(filepath.Join(codexHome, ".codex-global-state.json"))
-	if errors.Is(err, os.ErrNotExist) {
-		return predictionDesktopPreferences{}, nil
+	var raw []byte
+	var err error
+	path := filepath.Join(codexHome, ".codex-global-state.sqlite")
+	if _, statErr := os.Stat(path); !errors.Is(statErr, os.ErrNotExist) {
+		if statErr != nil {
+			return predictionDesktopPreferences{}, statErr
+		}
+		raw, err = readPredictionDesktopSQLiteState(path, principal)
+	} else {
+		raw, err = os.ReadFile(filepath.Join(codexHome, ".codex-global-state.json"))
+		if errors.Is(err, os.ErrNotExist) {
+			return predictionDesktopPreferences{}, nil
+		}
 	}
 	if err != nil {
 		return predictionDesktopPreferences{}, err
@@ -209,9 +214,7 @@ func readPredictionDesktopPreferencesAt(codexHome string, principal predictionId
 	}
 	if marker := state["electron-renderer-content-owner"]; len(marker) != 0 && string(marker) != "null" {
 		var activeOwner string
-		tuple, _ := json.Marshal([]string{principal.UserID, principal.AccountID})
-		hash := sha256.Sum256(tuple)
-		if json.Unmarshal(marker, &activeOwner) != nil || activeOwner != hex.EncodeToString(hash[:]) {
+		if json.Unmarshal(marker, &activeOwner) != nil || activeOwner != predictionDesktopOwner(principal) {
 			return predictionDesktopPreferences{}, errors.New("desktop prediction settings belong to another principal")
 		}
 		if raw := state["electron-owner-atoms:"+activeOwner]; len(raw) != 0 {
@@ -231,6 +234,12 @@ func readPredictionDesktopPreferencesAt(codexHome string, principal predictionId
 		}
 	}
 	return predictionDesktopPreferences{legacy: desktopPredictionBoolean(legacy[desktopPredictionSetting])}, nil
+}
+
+func predictionDesktopOwner(principal predictionIdentity) string {
+	tuple, _ := json.Marshal([]string{principal.UserID, principal.AccountID})
+	hash := sha256.Sum256(tuple)
+	return hex.EncodeToString(hash[:])
 }
 
 func desktopPredictionBoolean(raw json.RawMessage) *bool {

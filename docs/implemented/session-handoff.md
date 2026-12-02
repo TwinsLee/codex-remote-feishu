@@ -2,21 +2,21 @@
 
 > Type: `implemented`
 > Updated: `2026-12-02`
-> Summary: 两机已部署 d9b8d096，记录长连接与原生建议联网修复、验收证据、操作边界和后续入口。
+> Summary: 两机已部署 d9b8d096；源码已收拢为单目录双分支，保留验收证据、操作边界和历史代码。
 
 ## 1. 接续时先读
 
 这是本轮工作的交接入口和状态快照，不是升级指令。北京时间 2026-12-02 18:25 再次只读核对时，两机均健康，已有业务 turn 运行；不要因为重开会话再重启或重新部署。
 
-1. 进入 `~/projects/codex-remote-feishu-fast`，读本文件与该工作树的 `AGENTS.md`。
+1. 进入 `~/projects/codex-remote-feishu`，读本文件与该工作树的 `AGENTS.md`。
 2. 执行 `git status --short`、`bash scripts/dev/worktree-facts.sh`；版本和 PID 都是快照，需要时只读复核。
 3. 默认等待用户的新任务。当前没有待执行的升级、网络调整或业务会话切换。
 
-Git 布局需要特别注意：`~/projects/codex-remote-feishu` 的 Git 元数据标为 bare，目录内残留文件不是当前工作树。实际源码在 `codex-remote-feishu-fast`；旧 `codex-remote-feishu-v2.1.3` 工作树也不是当前部署源码。
+当前唯一源码目录是 `~/projects/codex-remote-feishu`，已恢复为普通 Git 工作树。本地仅保留 `master`（跟踪 `upstream/master`）和 `feat/feishu-fast-status`（跟踪同名 origin 分支）；日常开发使用后者。原 `-fast`、`-v2.1.3` 工作树及两个失效临时 worktree 记录已清理。两机使用相同程序版本，各自配置、运行数据和独立诊断服务仍分别保留；分支不按机器划分。
 
 | 对象 | 已核对的值 |
 | --- | --- |
-| 当前源码分支 | `fix/prediction-pac-proxy` |
+| 当前源码分支 | `feat/feishu-fast-status` |
 | 部署源码提交 | `d9b8d096a348b67a4b25c286ecb5a0ef7a95b4fe` |
 | 已推送位置 | `origin/feat/feishu-fast-status`，用户 fork `TwinsLee/codex-remote-feishu` |
 | 二进制构建身份 | `fix/prediction-pac-proxy@d9b8d096`，版本标签仍为 `dev` |
@@ -164,3 +164,22 @@ maimai 的原始备份/完整部署报告仍在远端：
 本次误提交未推送，已撤回；恢复真实 README 索引，清除自测写入的测试身份，沿用现有全局 Git 身份。此次提交通过私有 hook wrapper 清除 `git rev-parse --local-env-vars` 列出的环境，再执行**未改动的原仓库 hook 和全部检查**，没有跳过 guardrail。该 wrapper 随私有证据归档，不改仓库/全局 hook 配置。
 
 未来提交前应先处理或隔离此问题；不要原样重试默认 hook、不要推送 `feat: initial release plumbing` 测试提交，也不要用 `--no-verify` 绕过。这个工具待办不影响两机已部署程序，不能因此重启服务。
+
+### 7.2 源码目录与历史资料整理
+
+2026-12-02 按用户要求完成本机目录整理，不涉及部署、重启、运行配置或业务会话切换：
+
+- 唯一源码目录为 `~/projects/codex-remote-feishu`，保留 `master` 和 `feat/feishu-fast-status` 两个本地分支。恢复目录时开发代码保持 `517da452`，本节之后的文档提交不改变部署版本；主线没有合入开发分支。
+- 删除旧工作树前验证均干净；删除旧分支前建立并验证完整 Git bundle，包含整理前全部 90 个引用和九个本地分支。尚未被当前分支包含的 `codex/upstream-integration-20261113`、`feat/predictions-20261113` 历史均在备份内；没有删除远端分支。
+- 删除旧 notes 内 Go 编译缓存、过期候选程序、重复旧程序和测试可执行文件，并删除原源码 `bin/` 内未运行的旧程序；合计 7,618 个文件，磁盘占用约 3.2 GiB。
+- 保留 1,396 个私有记录、脚本和备份文件，逐文件校验散列一致；其中保留一份最初迁移的已部署程序 `e99ede4f...` 作为历史基线。两机本次部署的原始备份和独立诊断服务未清理。
+
+整理归档目录：`~/.local/share/codex-remote/handoffs/2026-12-02-workspace-cleanup/`。
+
+- `README.md`：归档内容、恢复历史代码的方法和验证入口。
+- `repository-before.bundle`、`refs-before.txt`：完整 Git 历史备份与原引用清单。
+- `legacy-notes/`：从原 notes 移出的保留资料；其中旧路径、版本和执行脚本只代表历史现场，不可照旧直接运行。
+- `file-manifest.json`、`file-cleanup-result.json`：保留/删除明细、散列与占用统计。
+- `local-before.json`、`local-after.json`、`maimai-before.json`、`maimai-after.json`：只读服务核对；仅保留摘要和配置散列，不输出业务正文或凭据。
+
+归档是私有资料，不提交 Git；后续不要恢复多个长期工作树或按机器分支，也不要为这次目录整理重建、重新部署或重启两机程序。

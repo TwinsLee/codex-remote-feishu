@@ -2,7 +2,7 @@
 
 > Type: `general`
 > Updated: `2026-12-02`
-> Summary: 索引本机与 maimai 部署、原生建议联网修复及新会话交接入口。
+> Summary: 索引两机部署、单目录双分支开发入口及私有历史资料归档。
 
 ## 1. 适用范围
 
@@ -159,7 +159,7 @@
 
 ### 6.2 `implemented`
 
-- [session-handoff.md](./implemented/session-handoff.md) — 本机与 maimai 当前部署、验收证据与会话交接入口。
+- [session-handoff.md](./implemented/session-handoff.md) — 两机部署、验收证据、单目录双分支开发入口与历史资料归档。
 - [queue-steer-diagnostics.md](./implemented/queue-steer-diagnostics.md)
 - [cron-bitable-scheduler-design.md](./implemented/cron-bitable-scheduler-design.md)
 - [feishu-md-preview-design.md](./implemented/feishu-md-preview-design.md)

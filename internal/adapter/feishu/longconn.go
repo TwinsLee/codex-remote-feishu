@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -23,6 +24,8 @@ import (
 const (
 	defaultReconnectInterval = 2 * time.Minute
 	defaultPingInterval      = 2 * time.Minute
+	gatewayWriteTimeout      = 10 * time.Second
+	gatewayEndpointTimeout   = 30 * time.Second
 )
 
 type GatewayState string
@@ -73,16 +76,18 @@ func (e *gatewayRunnerError) Code() string {
 }
 
 type gatewayWSRunner struct {
-	config     LiveGatewayConfig
-	dispatcher *dispatcher.EventDispatcher
-	onState    func(GatewayState, error)
-	httpClient *http.Client
-	dialer     *websocket.Dialer
-	writeMu    sync.Mutex
-	combineMu  sync.Mutex
-	combine    map[string][][]byte
-	configMu   sync.RWMutex
-	clientConf larkws.ClientConfig
+	config        LiveGatewayConfig
+	dispatcher    *dispatcher.EventDispatcher
+	onState       func(GatewayState, error)
+	httpClient    *http.Client
+	dialer        *websocket.Dialer
+	writeMu       sync.Mutex
+	combineMu     sync.Mutex
+	combine       map[string][][]byte
+	configMu      sync.RWMutex
+	clientConf    larkws.ClientConfig
+	dispatchOnce  sync.Once
+	dispatchQueue chan gatewayWSQueuedFrame
 }
 
 func newGatewayWSRunner(config LiveGatewayConfig, dispatcher *dispatcher.EventDispatcher, onState func(GatewayState, error)) *gatewayWSRunner {
@@ -91,12 +96,13 @@ func newGatewayWSRunner(config LiveGatewayConfig, dispatcher *dispatcher.EventDi
 		config.Domain = lark.FeishuBaseUrl
 	}
 	return &gatewayWSRunner{
-		config:     config,
-		dispatcher: dispatcher,
-		onState:    onState,
-		httpClient: http.DefaultClient,
-		dialer:     websocket.DefaultDialer,
-		combine:    map[string][][]byte{},
+		config:        config,
+		dispatcher:    dispatcher,
+		onState:       onState,
+		httpClient:    http.DefaultClient,
+		dialer:        websocket.DefaultDialer,
+		combine:       map[string][][]byte{},
+		dispatchQueue: make(chan gatewayWSQueuedFrame, gatewayWSDispatchLimit),
 	}
 }
 
@@ -137,6 +143,8 @@ func errString(err error) string {
 }
 
 func (r *gatewayWSRunner) Run(ctx context.Context) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	retryCount := 0
 	for {
 		if ctx.Err() != nil {
@@ -188,6 +196,8 @@ func (r *gatewayWSRunner) Run(ctx context.Context) error {
 }
 
 func (r *gatewayWSRunner) fetchEndpoint(ctx context.Context) (string, larkws.ClientConfig, error) {
+	ctx, cancel := context.WithTimeout(ctx, gatewayEndpointTimeout)
+	defer cancel()
 	body := map[string]string{
 		"AppID":     r.config.AppID,
 		"AppSecret": r.config.AppSecret,
@@ -246,6 +256,7 @@ func (r *gatewayWSRunner) fetchEndpoint(ctx context.Context) (string, larkws.Cli
 }
 
 func (r *gatewayWSRunner) runSession(ctx context.Context, connURL string) error {
+	r.dispatchOnce.Do(func() { go r.dispatchFrames(ctx) })
 	conn, resp, err := r.dialer.DialContext(ctx, connURL, nil)
 	if err != nil {
 		if resp != nil {
@@ -258,6 +269,7 @@ func (r *gatewayWSRunner) runSession(ctx context.Context, connURL string) error 
 	r.emitState(GatewayStateConnected, nil)
 	done := make(chan struct{})
 	defer close(done)
+	peerFrames := make(chan struct{}, 1)
 
 	go func() {
 		select {
@@ -266,7 +278,7 @@ func (r *gatewayWSRunner) runSession(ctx context.Context, connURL string) error 
 		case <-done:
 		}
 	}()
-	go r.pingLoop(ctx, done, conn, serviceIDFromURL(connURL))
+	go r.pingLoop(ctx, done, conn, serviceIDFromURL(connURL), peerFrames)
 
 	for {
 		mt, msg, err := conn.ReadMessage()
@@ -279,7 +291,7 @@ func (r *gatewayWSRunner) runSession(ctx context.Context, connURL string) error 
 		if mt != websocket.BinaryMessage {
 			continue
 		}
-		if err := r.handleFrame(ctx, conn, msg); err != nil {
+		if err := r.handleFrame(ctx, conn, msg, peerFrames, done); err != nil {
 			if ctx.Err() != nil {
 				return nil
 			}
@@ -288,32 +300,7 @@ func (r *gatewayWSRunner) runSession(ctx context.Context, connURL string) error 
 	}
 }
 
-func (r *gatewayWSRunner) pingLoop(ctx context.Context, done <-chan struct{}, conn *websocket.Conn, serviceID int32) {
-	for {
-		interval := r.currentPingInterval()
-		timer := time.NewTimer(interval)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return
-		case <-done:
-			timer.Stop()
-			return
-		case <-timer.C:
-		}
-
-		frame := larkws.NewPingFrame(serviceID)
-		bs, err := frame.Marshal()
-		if err != nil {
-			continue
-		}
-		if err := r.writeMessage(conn, websocket.BinaryMessage, bs); err != nil {
-			return
-		}
-	}
-}
-
-func (r *gatewayWSRunner) handleFrame(ctx context.Context, conn *websocket.Conn, msg []byte) error {
+func (r *gatewayWSRunner) handleFrame(ctx context.Context, conn *websocket.Conn, msg []byte, peerFrames chan<- struct{}, done <-chan struct{}) error {
 	var frame larkws.Frame
 	if err := frame.Unmarshal(msg); err != nil {
 		return err
@@ -321,12 +308,31 @@ func (r *gatewayWSRunner) handleFrame(ctx context.Context, conn *websocket.Conn,
 
 	switch larkws.FrameType(frame.Method) {
 	case larkws.FrameTypeControl:
-		return r.handleControlFrame(frame)
+		if err := r.handleControlFrame(frame); err != nil {
+			return err
+		}
 	case larkws.FrameTypeData:
-		return r.handleDataFrame(ctx, conn, frame)
 	default:
 		return nil
 	}
+	// Notify before business dispatch, and after applying any pong config.
+	// Events also prove reachability; business work must not delay the heartbeat.
+	select {
+	case peerFrames <- struct{}{}:
+	default:
+	}
+	if larkws.FrameType(frame.Method) == larkws.FrameTypeData {
+		r.logFrameReceipt(frame)
+		select {
+		case r.dispatchQueue <- gatewayWSQueuedFrame{conn: conn, frame: frame, done: done}:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		default:
+			return &gatewayRunnerError{code: "event_backlog_full", err: errors.New("gateway event dispatch backlog is full")}
+		}
+	}
+	return nil
 }
 
 func (r *gatewayWSRunner) handleControlFrame(frame larkws.Frame) error {
@@ -365,6 +371,7 @@ func (r *gatewayWSRunner) handleDataFrame(ctx context.Context, conn *websocket.C
 		err      error
 	)
 	start := time.Now().UnixMilli()
+	eventID, messageID := gatewayWSEventIDs(payload)
 	switch larkws.MessageType(typeName) {
 	case larkws.MessageTypeEvent:
 		response, err = r.dispatcher.Do(ctx, payload)
@@ -395,7 +402,9 @@ func (r *gatewayWSRunner) handleDataFrame(ctx context.Context, conn *websocket.C
 	if err != nil {
 		return err
 	}
-	return r.writeMessage(conn, websocket.BinaryMessage, frameBytes)
+	err = r.writeMessage(conn, websocket.BinaryMessage, frameBytes)
+	log.Printf("feishu ws ack: gateway=%s event=%s message=%s frame=%s code=%d elapsed_ms=%d write_err=%s", r.config.GatewayID, eventID, messageID, msgID, reply.StatusCode, time.Now().UnixMilli()-start, gatewayWSErrorClass(err))
+	return err
 }
 
 func (r *gatewayWSRunner) combinePayload(msgID string, sum, seq int, payload []byte) []byte {
@@ -430,6 +439,9 @@ func (r *gatewayWSRunner) combinePayload(msgID string, sum, seq int, payload []b
 func (r *gatewayWSRunner) writeMessage(conn *websocket.Conn, messageType int, payload []byte) error {
 	r.writeMu.Lock()
 	defer r.writeMu.Unlock()
+	if err := conn.SetWriteDeadline(time.Now().Add(gatewayWriteTimeout)); err != nil {
+		return err
+	}
 	return conn.WriteMessage(messageType, payload)
 }
 
@@ -481,9 +493,25 @@ func (r *gatewayWSRunner) sleepBeforeRetry(ctx context.Context, retryCount int) 
 }
 
 func (r *gatewayWSRunner) emitState(state GatewayState, err error) {
+	log.Printf("feishu ws state: gateway=%s state=%s err=%s", r.config.GatewayID, state, gatewayWSErrorClass(err))
 	if r.onState != nil {
 		r.onState(state, err)
 	}
+}
+
+func gatewayWSEventIDs(payload []byte) (string, string) {
+	var envelope struct {
+		Header struct {
+			EventID string `json:"event_id"`
+		} `json:"header"`
+		Event struct {
+			Message struct {
+				MessageID string `json:"message_id"`
+			} `json:"message"`
+		} `json:"event"`
+	}
+	_ = json.Unmarshal(payload, &envelope)
+	return envelope.Header.EventID, envelope.Event.Message.MessageID
 }
 
 func (r *gatewayWSRunner) handshakeError(resp *http.Response) error {

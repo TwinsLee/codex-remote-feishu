@@ -287,15 +287,25 @@ func newGatewayAckTestServer(t *testing.T, payload []byte, holdConn <-chan struc
 			responseCh <- gatewayAckResponse{err: err}
 			return
 		}
-		_, responseWire, err := conn.ReadMessage()
-		if err != nil {
-			responseCh <- gatewayAckResponse{err: err}
-			return
-		}
 		var responseFrame larkws.Frame
-		if err := responseFrame.Unmarshal(responseWire); err != nil {
-			responseCh <- gatewayAckResponse{err: err}
-			return
+		for {
+			_, responseWire, err := conn.ReadMessage()
+			if err != nil {
+				responseCh <- gatewayAckResponse{err: err}
+				return
+			}
+			responseFrame = larkws.Frame{}
+			if err := responseFrame.Unmarshal(responseWire); err != nil {
+				responseCh <- gatewayAckResponse{err: err}
+				return
+			}
+			if larkws.Headers(responseFrame.Headers).GetString(larkws.HeaderType) != string(larkws.MessageTypePing) {
+				break
+			}
+			if err := writeGatewayHealthPong(conn); err != nil {
+				responseCh <- gatewayAckResponse{err: err}
+				return
+			}
 		}
 		responseCh <- gatewayAckResponse{
 			headers: larkws.Headers(responseFrame.Headers),

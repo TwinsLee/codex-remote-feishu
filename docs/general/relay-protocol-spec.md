@@ -1,8 +1,8 @@
 # Relay Protocol Spec
 
 > Type: `general`
-> Updated: `2026-11-23`
-> Summary: 补充 Codex 下一句建议的取消顺序和采样写队列满时的清理规则。
+> Updated: `2026-12-02`
+> Summary: 补充 Codex 下一句建议准备请求的 macOS 原生联网与重定向边界。
 
 ## 1. 文档定位
 
@@ -671,7 +671,11 @@ translator 把准备后的 request 译为 `thread/sample`，prompt 优先原样�
 
 translator 按桌面算法缓存源 `turn/moderationMetadata`（最多 64 个源 thread/turn），在采样完成时用当前官方 policy 检查源轮次的 prompt 分数/标签及 generation 标签；命中则返回空建议。只使用官方下发的 `st`、`ubl`、`abl`，不对建议文本另行分类或改写；无效 policy 或 metadata 不追加过滤。桌面 beta 偏好与企业策略未独立复刻，上下文请求省略无法证实的 beta 可选字段。这里是同源官方配置获取与 live 后台逻辑移植，不能据此声明桌面 SDK 内存配置逐时同步，catch-up/new-thread 入口仍未接入。
 
-macOS 上预测配置请求采用系统对目标域名选出的固定代理或显式直连。系统返回 PAC 等需继续求值的规则或查询失败时，本次预测配置请求结束。准备请求结束后释放响应关联。准备 RPC 也有当前 wrapper 独有的 ID 前缀，即使请求已取消，也会消费带该前缀的迟到响应以保护凭据。
+macOS 上预测配置与官方 bootstrap 请求通过系统自带的 `osascript` 调用 Foundation 原生网络接口，固定代理、PAC、排除项、直连和代理回退均由 macOS 执行；wrapper 不自行解析或挑选代理，也不添加跨路线重试策略。PAC 不可用时的网络选择同样遵循系统行为，不能把该路径当作额外的禁止直连策略。请求沿用调用方取消信号和原生网络超时，不再用三秒代理查询上限截断 PAC 回退。其他平台保持原有 Go HTTP 客户端。
+
+原生请求使用公开的 `NSURLConnectionDataDelegate` 接口拒绝重定向并返回原始 HTTP 状态与响应体，保留准备请求不跟随跳转的约束；该 API 已被 Apple 标记弃用，目前仍由系统提供。请求不使用持久 cookie、响应缓存或已保存的 HTTP 认证凭据。原生 helper 只通过标准输入/输出传递请求与响应，认证信息不写入命令行参数、临时文件或错误日志。该路径不修改系统代理、Codex 全局配置或桌面偏好，不要求桌面进程保持运行；既有的桌面安装元数据和已保存偏好依赖仍保留。准备请求结束后释放响应关联。准备 RPC 也有当前 wrapper 独有的 ID 前缀，即使请求已取消，也会消费带该前缀的迟到响应以保护凭据。
+
+该客户端仅用于原生 ChatGPT Bearer 认证的准备请求。无认证挑战或 Bearer 挑战的 401 原样交还既有的同账号 token 刷新流程；Basic/Digest 不属于支持的认证方式，系统在这类挑战下可能自行重发请求，因此不能把该 helper 当作通用的 HTTP 认证客户端。
 
 ### 5.4.4 Capability / account / app / MCP status state
 

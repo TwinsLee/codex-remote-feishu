@@ -2,6 +2,7 @@ package orchestrator
 
 import (
 	"fmt"
+	"log"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -232,6 +233,7 @@ func (s *Service) enqueuePreparedQueueItem(surface *state.SurfaceConsoleRecord, 
 	if front {
 		position = 1
 	}
+	log.Printf("diag queue.enqueue: queue=%s source_msg=%s position=%d", item.ID, item.SourceMessageID, position)
 	var events []eventcontract.Event
 	events = append(events, s.pendingInputEvents(surface, control.PendingInputState{
 		QueueItemID:   item.ID,

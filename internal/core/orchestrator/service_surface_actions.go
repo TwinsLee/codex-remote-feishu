@@ -2,6 +2,7 @@ package orchestrator
 
 import (
 	"fmt"
+	"log"
 	"strings"
 
 	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
@@ -616,25 +617,6 @@ type steerCandidate struct {
 	Item       *state.QueueItemRecord
 }
 
-func (s *Service) activeSteerTarget(surface *state.SurfaceConsoleRecord) (*state.InstanceRecord, string, string, bool) {
-	if surface == nil {
-		return nil, "", "", false
-	}
-	inst := s.root.Instances[surface.AttachedInstanceID]
-	if inst == nil {
-		return nil, "", "", false
-	}
-	threadID := strings.TrimSpace(inst.ActiveThreadID)
-	turnID := strings.TrimSpace(inst.ActiveTurnID)
-	if threadID == "" || turnID == "" {
-		return nil, "", "", false
-	}
-	if s.progress.isCompactTurn(inst.InstanceID, threadID, turnID) {
-		return nil, "", "", false
-	}
-	return inst, threadID, turnID, true
-}
-
 func (s *Service) steerCandidates(surface *state.SurfaceConsoleRecord, activeThreadID string) []steerCandidate {
 	if surface == nil || strings.TrimSpace(activeThreadID) == "" {
 		return nil
@@ -666,8 +648,10 @@ func (s *Service) dispatchSteerCandidates(
 	ownerCardMessageID string,
 ) []eventcontract.Event {
 	if surface == nil || inst == nil || strings.TrimSpace(activeThreadID) == "" || strings.TrimSpace(activeTurnID) == "" || len(candidates) == 0 {
+		log.Printf("diag steer.skip: reason=invalid_args thread=%q turn=%q candidates=%d", activeThreadID, activeTurnID, len(candidates))
 		return nil
 	}
+	log.Printf("diag steer.dispatch: thread=%s turn=%s candidates=%d", activeThreadID, activeTurnID, len(candidates))
 	queueItemIDs := make([]string, 0, len(candidates))
 	queueIndices := make(map[string]int, len(candidates))
 	inputs := make([]agentproto.Input, 0, len(candidates))
@@ -689,6 +673,7 @@ func (s *Service) dispatchSteerCandidates(
 	if len(queueItemIDs) == 0 || len(inputs) == 0 {
 		return nil
 	}
+	log.Printf("diag steer.sent: thread=%s turn=%s items=%v source_msg=%s", activeThreadID, activeTurnID, queueItemIDs, sourceMessageID)
 	primaryQueueItemID := queueItemIDs[0]
 	s.bindPendingSteer(primaryQueueItemID, &pendingSteerBinding{
 		InstanceID:         inst.InstanceID,

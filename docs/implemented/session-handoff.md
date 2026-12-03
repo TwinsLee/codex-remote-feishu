@@ -1,18 +1,18 @@
 # 本机与 maimai 运维及开发交接
 
 > Type: `implemented`
-> Updated: `2026-12-02`
-> Summary: 两机已部署 d9b8d096；源码已收拢为单目录双分支，保留验收证据、操作边界和历史代码。
+> Updated: `2026-12-03`
+> Summary: 记录两机部署基线、单目录双分支，以及本机过程回复展示修正的验收和安全部署边界。
 
 ## 1. 接续时先读
 
-这是本轮工作的交接入口和状态快照，不是升级指令。北京时间 2026-12-02 18:25 再次只读核对时，两机均健康，已有业务 turn 运行；不要因为重开会话再重启或重新部署。
+这是交接入口，不是升级指令。第 2—7 节保留 2026-12-02 两机部署快照；12 月 3 日的新一轮本机展示修正、验收及部署结果入口见第 8 节。不要因为重开会话重启或重新部署。
 
 1. 进入 `~/projects/codex-remote-feishu`，读本文件与该工作树的 `AGENTS.md`。
 2. 执行 `git status --short`、`bash scripts/dev/worktree-facts.sh`；版本和 PID 都是快照，需要时只读复核。
-3. 默认等待用户的新任务。当前没有待执行的升级、网络调整或业务会话切换。
+3. 先核对第 8 节的本机部署结果；未获新任务，不额外升级、调整网络或切换业务会话。
 
-当前唯一源码目录是 `~/projects/codex-remote-feishu`，已恢复为普通 Git 工作树。本地仅保留 `master`（跟踪 `upstream/master`）和 `feat/feishu-fast-status`（跟踪同名 origin 分支）；日常开发使用后者。原 `-fast`、`-v2.1.3` 工作树及两个失效临时 worktree 记录已清理。两机使用相同程序版本，各自配置、运行数据和独立诊断服务仍分别保留；分支不按机器划分。
+当前唯一源码目录是 `~/projects/codex-remote-feishu`，已恢复为普通 Git 工作树。本地仅保留 `master`（跟踪 `upstream/master`）和 `feat/feishu-fast-status`（跟踪同名 origin 分支）；日常开发使用后者。原 `-fast`、`-v2.1.3` 工作树及两个失效临时 worktree 记录已清理。12 月 2 日两机部署版本相同；12 月 3 日只授权本机展示修正，版本差异以第 8 节部署结果为准。各自配置、运行数据和独立诊断服务分别保留；分支不按机器划分。
 
 | 对象 | 已核对的值 |
 | --- | --- |
@@ -183,3 +183,20 @@ maimai 的原始备份/完整部署报告仍在远端：
 - `local-before.json`、`local-after.json`、`maimai-before.json`、`maimai-after.json`：只读服务核对；仅保留摘要和配置散列，不输出业务正文或凭据。
 
 归档是私有资料，不提交 Git；后续不要恢复多个长期工作树或按机器分支，也不要为这次目录整理重建、重新部署或重启两机程序。
+
+## 8. 2026-12-03 本机过程回复展示修正
+
+用户只授权两项：过程回复正确排版、减少重复引用；“说明与交互合成一张卡”继续待讨论。本轮不部署 maimai。
+
+- 助手过程消息改为飞书 IM `post/md`，保留 Markdown、代码正文和语言；私聊过程消息顶层发送，最终答复、群聊及未知 surface 保留来源引用。request、notice、timeline、verbosity 和多 bot 归属规则保持原合同。
+- 富文本按外层 JSON 30 KB 预算，超限完整退回原纯文本通道；发送及用户引用回读时均保留代码空白，并使用安全围栏。
+- 回归覆盖长 shell 命令、JSON 转义扩容、受控 mention、私聊/群聊/final 引用、双 bot 归属和引用回读。独立只读审查发现的 quote-back 空白/围栏问题已补复现和修复。
+- 在当前 `codex-jiucuo` 私聊通过新代码真实发送展示样例并回读，验证 `post`、原生 `code_block`、代码原文一致且无 parent quote；用户已回复“显示正常”。这证明平台及客户端展示，不代表旧 daemon 已切换到新程序。
+- 本机四个 bot 共用 daemon。部署必须等当前会话及其他 bot 的 active/pending turn、排队输入、待回答、headless 过渡等全部清空并持续空闲；仅替换二进制，保留配置、安装元数据、plist 和加载环境。等待超时或身份/配置发生变化则退出，不强制重启。
+
+本轮私有证据与单次部署结果入口：`~/.local/share/codex-remote/handoffs/2026-12-03-feishu-commentary-rendering/`。
+
+- `live-acceptance.json`、`live-message-content.json`、`user-ui-acceptance.json`：真实平台及用户展示验收。
+- `candidate.json`：待部署构建身份、散列与验证记录；不得仅凭 Git HEAD 判断运行版本。
+- `verification.json`：`waiting_for_idle` 表示尚未部署，只有 `deployed_verified` 才代表新 PID、二进制身份、四个 bot、会话选择和配置/环境保留均验证通过；超时、回滚或需人工核对状态均不是部署成功。
+- `deploy-when-idle.py` 是本轮有明确目标散列和 PID 检查的单次工具，成功后会清理候选程序；后续会话不可直接重跑。

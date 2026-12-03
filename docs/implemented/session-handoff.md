@@ -2,7 +2,7 @@
 
 > Type: `implemented`
 > Updated: `2026-12-04`
-> Summary: 两机运行版、源码与 PR 状态、测试隔离及旧会话 catch_up 源码实现，含未部署和接续边界。
+> Summary: 两机运行版、测试隔离与旧会话 catch_up 源码实现；本机单次部署已获授权，等待全局空闲。
 
 ## 1. 接续时先读
 
@@ -221,7 +221,7 @@ maimai 的原始备份/完整部署报告仍在远端：
 
 ## 10. 2026-12-04 新会话接续状态
 
-第 10.1—10.6 节保留当日 00:05 的只读接续快照；之后用户授权的 catch_up 源码实现见第 10.7 节，不代表更新了两机运行程序或重新核对了 GitHub PR。
+第 10.1—10.6 节保留当日 00:05 的只读接续快照；之后用户授权的 catch_up 源码实现见第 10.7 节，本机部署等待记录见第 10.8 节。这些记录不代表重新核对了 GitHub PR，maimai 本轮不动。
 
 ### 10.1 当前目标与已完成的只读复核
 
@@ -312,3 +312,14 @@ maimai 的原始备份/完整部署报告仍在远端：
 - 测试使用临时 HOME/XDG/Codex/Claude/config/state、低优先级与限并发；系统保护真实配置/状态/服务目录并拒绝连接既有业务端口，提交时仍清除 hook 继承的 Git 本地环境。运行资产前后比对与发布记录见私有 `2026-12-04-prediction-catch-up/`。
 - 代码只提交/推送既有 `feat/feishu-fast-status`，实际 HEAD 以 Git 为准；本机与 maimai 的 `ef8169fc` 运行版不因本次源码提交改变。本次无构建安装、配置写入、服务重启、上游同步或新 PR，未进行真实飞书功能验收。
 - 用户所说 Codex2 已确认是本机另一飞书 bot（display name `codex2`，内部 gateway `codex-hwbuster`），其卡顿修复在另一项目进行；不要与 maimai 同名 bot 混淆。本次未接管该调查、未写其工作目录，附件、新会话建议及其他暂缓项不在范围内。
+
+### 10.8 本机 catch_up 单次部署：已授权，等待本条会话结束后空闲切换
+
+用户随后授权部署本机测试，要求先确认 Codex2 空闲、保留配置、maimai 不动。本轮实时 GET 确认 Codex2 原选中会话 `01a2369a-d16b-79a2-bc0a-ed2754469d12` 的 runtime 为 idle，无活动 turn、排队输入或待恢复状态；本机唯一 active turn 是当前 `codex-jiucuo` 对话。四个 bot 共用 daemon，因此不能在当前回复执行期间自行中断它。
+
+- 构建候选来源为已推送的 `40417daa923dab0f350ccbf4c146406e0c523cce`，预期运行身份 `feat/feishu-fast-status@40417daa`。只构建当前已验证源码，不拉代码、不运行安装配置生成器。
+- 新建单次控制器，等待当前回复结束，并要求所有本机 bot 连续至少 15 秒无 active/pending turn、实例活动、运行/排队输入、待回答、请求 capture、review 或 headless 过渡。任何新工作重置计时；30 分钟仍忙则退出，不强制重启。
+- 停服前重新核对旧 PID、二进制散列、配置/安装元数据/plist/Codex 配置散列及实际加载环境。只顺序停止旧服务、原子替换二进制、从原 plist 启动，不重叠生命周期操作；身份或配置独立变化则取消。
+- 恢复验收必须确认新 PID/候选散列/构建身份、9500/9501 health、四个 gateway、原选中 thread/workspace，以及 online Codex wrapper 显式声明 `threadPredictionCatchUp`；配置与加载环境保持一致。失败时不对新近变忙或身份未知的服务强制回滚。
+- 私有单次记录：`~/.local/share/codex-remote/handoffs/2026-12-04-local-catch-up-deploy-6_gcyuk9/`，含 `baseline.json`、`candidate.json`、`controller-gates.json`、`controller.log` 和 `verification.json`。**本节写入时尚未切换；只有该次记录的 `phase=deployed_verified` 才表示完成**，不能用候选存在、控制器 PID 或本条回复替代验收。接续时先只读查看记录和实时身份，不重跑历史控制器。
+- maimai 本轮没有连接、部署或配置变更；真实飞书“选回旧会话出现建议”的用户交互验收仍待本机切换后进行。

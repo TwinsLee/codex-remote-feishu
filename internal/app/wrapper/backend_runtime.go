@@ -279,6 +279,7 @@ func (r *codexBackendRuntime) Capabilities() agentproto.Capabilities {
 	capabilities := agentproto.DefaultCapabilitiesForBackend(agentproto.BackendCodex)
 	capabilities.ModelCatalog = true
 	capabilities.ThreadPrediction = true
+	capabilities.ThreadPredictionCatchUp = true
 	return capabilities
 }
 
@@ -320,21 +321,10 @@ func (r *codexBackendRuntime) ObserveServer(line []byte) (runtimeObserveResult, 
 	r.shellCommand.observeEvents(result.Events)
 	events := accountEvents
 	for _, event := range result.Events {
-		if event.Kind == agentproto.EventThreadPredictionResult && r.predictions != nil {
-			if job := r.predictions.jobs[event.CommandID]; job != nil {
-				if !r.predictionResultAllowedLocked(job, event) {
-					events = append(events, r.invalidatePredictionPreferenceLocked())
-					continue
-				}
-				if r.predictionAccount.probeID != "" && predictionHasSuggestion(event) {
-					// Keep the original sample deadline while its authenticated principal is verified.
-					job.accountHeld = &event
-					continue
-				}
-				r.endPredictionJobLocked(job, predictionHasSuggestion(event))
-			}
+		r.observePredictionTurnLocked(event)
+		if event, publish := r.observePredictionSampleLocked(event); publish {
+			events = append(events, event)
 		}
-		events = append(events, event)
 	}
 	return runtimeObserveResult{
 		Events:           events,

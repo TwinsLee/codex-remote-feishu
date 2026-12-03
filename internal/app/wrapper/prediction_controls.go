@@ -7,12 +7,14 @@ import (
 	"errors"
 	"strconv"
 	"strings"
+	"time"
 )
 
 type predictionControls struct {
 	Evaluated         bool
 	InterruptOnCancel bool
 	ModerationPolicy  json.RawMessage
+	CatchUpDelay      time.Duration
 }
 
 // Read the same authenticated bootstrap as the desktop. Values are never baked
@@ -68,10 +70,24 @@ func parsePredictionControls(raw []byte, identity predictionIdentity) (predictio
 	default:
 		return predictionControls{}, invalid
 	}
+	catchUp, present := payload.Configs["2158536"]
+	if !present {
+		catchUp = payload.Configs[key("2158536")]
+	}
+	var timing struct {
+		DelayMS float64 `json:"catch_up_delay_ms"`
+	}
+	var delay time.Duration
+	if json.Unmarshal(catchUp.Value, &timing) == nil {
+		if nanos := timing.DelayMS * float64(time.Millisecond); nanos > 0 && nanos < float64(1<<63) {
+			delay = time.Duration(nanos)
+		}
+	}
 	return predictionControls{
 		Evaluated:         true,
 		InterruptOnCancel: bytes.Equal(bytes.TrimSpace(payload.Gates[key("codex-app-cumberbatch-interrupt-on-cancel")].Value), []byte("true")),
 		ModerationPolicy:  payload.Configs[key("codex-app-cumberbatch-mod-policy")].Value,
+		CatchUpDelay:      delay,
 	}, nil
 }
 

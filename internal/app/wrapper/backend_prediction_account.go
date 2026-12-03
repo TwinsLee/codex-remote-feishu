@@ -165,11 +165,12 @@ func (r *codexBackendRuntime) finishPredictionAccountProbeLocked(response predic
 	var events []agentproto.Event
 	for id, job := range r.predictions.jobs {
 		if job.accountHeld != nil {
-			if !r.predictionResultAllowedLocked(job, *job.accountHeld) {
-				return []agentproto.Event{r.invalidatePredictionPreferenceLocked()}
+			if event, publish := r.observePredictionSampleLocked(*job.accountHeld); publish {
+				if event.Kind == agentproto.EventThreadPredictionInvalidated {
+					return []agentproto.Event{event}
+				}
+				events = append(events, event)
 			}
-			r.endPredictionJobLocked(job, predictionHasSuggestion(*job.accountHeld))
-			events = append(events, *job.accountHeld)
 		} else if job.delayedSample != nil {
 			select {
 			case job.frames <- job.delayedSample:
@@ -262,6 +263,9 @@ func (r *codexBackendRuntime) allowPredictionWrite(raw []byte) bool {
 		for _, job := range r.predictions.jobs {
 			if job.sampleID != frame.ID || job.ctx.Err() != nil || job.sampleSent {
 				continue
+			}
+			if job.sourceStale && job.command.Prediction.GenerationTrigger == agentproto.PredictionTriggerCatchUp {
+				return false
 			}
 			if r.predictionAccount.probeDone != nil {
 				job.delayedSample = raw

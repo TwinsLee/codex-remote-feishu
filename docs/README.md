@@ -1,8 +1,8 @@
 # Documentation Index
 
 > Type: `general`
-> Updated: `2026-12-02`
-> Summary: 索引两机部署、单目录双分支开发入口及私有历史资料归档。
+> Updated: `2026-12-04`
+> Summary: 索引两机部署、旧会话 catch_up 建议、单目录开发入口及私有历史资料归档。
 
 ## 1. 适用范围
 
@@ -160,6 +160,7 @@
 ### 6.2 `implemented`
 
 - [session-handoff.md](./implemented/session-handoff.md) — 两机部署、验收证据、单目录双分支开发入口与历史资料归档。
+- [prediction-catch-up.md](./implemented/prediction-catch-up.md) — 按官方桌面逻辑补取旧会话下一句建议，含测试隔离与未部署边界。
 - [queue-steer-diagnostics.md](./implemented/queue-steer-diagnostics.md)
 - [cron-bitable-scheduler-design.md](./implemented/cron-bitable-scheduler-design.md)
 - [feishu-md-preview-design.md](./implemented/feishu-md-preview-design.md)

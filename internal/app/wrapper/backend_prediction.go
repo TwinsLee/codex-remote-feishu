@@ -34,6 +34,7 @@ type predictionJob struct {
 	sampleID      string
 	sampleSent    bool
 	delayedSample []byte
+	sourceStale   bool
 }
 
 type pendingPredictionRPC struct {
@@ -54,7 +55,8 @@ func newPredictionRuntime() *predictionRuntime {
 		preparationPrefix:  predictionPreparationPrefix + securerand.Text() + ":",
 		accountProbePrefix: predictionAccountProbePrefix + securerand.Text() + ":",
 		cache:              make(map[string]predictionConfigCache), httpClient: newPredictionHTTPClient(),
-		now: time.Now, sample: rand.Float64, desktopContext: readPredictionDesktopContext,
+		results: make(map[string]predictionCachedResult),
+		now:     time.Now, sample: rand.Float64, desktopContext: readPredictionDesktopContext,
 		desktopPreferences: readPredictionDesktopPreferences,
 	}
 }
@@ -246,6 +248,12 @@ func (r *codexBackendRuntime) predictionConfigForJob(job *predictionJob, token s
 
 func (r *codexBackendRuntime) preparePrediction(relayCtx context.Context, job *predictionJob, frames chan<- []byte, sender relayEventSender) {
 	command := job.command
+	trigger := command.Prediction.GenerationTrigger
+	catchUp := trigger == agentproto.PredictionTriggerCatchUp
+	expectedSource := command.Prediction.SourceTurnID
+	if catchUp {
+		command.Prediction.SourceTurnID = ""
+	}
 	completed := false
 	defer func() {
 		if completed {
@@ -259,10 +267,17 @@ func (r *codexBackendRuntime) preparePrediction(relayCtx context.Context, job *p
 		}
 		r.mu.Unlock()
 		if current && !canceled {
-			_ = sender.SendEvents([]agentproto.Event{{Kind: agentproto.EventThreadPredictionResult, CommandID: command.CommandID, ThreadID: command.Target.ThreadID, Prediction: &agentproto.PredictionResult{SourceTurnID: command.Prediction.SourceTurnID}}})
+			_ = sender.SendEvents([]agentproto.Event{predictionEmptyResult(command)})
 		}
 	}()
-	if strings.TrimSpace(command.CommandID) == "" || strings.TrimSpace(command.Target.ThreadID) == "" || strings.TrimSpace(command.Prediction.SourceTurnID) == "" {
+	if trigger == "" {
+		trigger = agentproto.PredictionTriggerLive
+	}
+	if !catchUp && trigger != agentproto.PredictionTriggerLive {
+		return
+	}
+	if strings.TrimSpace(command.CommandID) == "" || strings.TrimSpace(command.Target.ThreadID) == "" ||
+		(!catchUp && strings.TrimSpace(command.Prediction.SourceTurnID) == "") {
 		return
 	}
 	token, identity, routing, err := r.predictionAuthentication(job)
@@ -271,14 +286,19 @@ func (r *codexBackendRuntime) preparePrediction(relayCtx context.Context, job *p
 	}
 	preferences, allowed := r.predictionPreferencesForJob(job, identity)
 	if !allowed {
+		r.clearPredictionResultsForJob(job)
 		return
 	}
 	job.preference = preferences
 	config, err := r.predictionConfigForJob(job, token, identity, routing)
-	if err != nil || !config.Enabled || config.LiveSampleRate <= r.predictions.sample() {
+	if err != nil || !config.Enabled || (!catchUp && config.LiveSampleRate <= r.predictions.sample()) {
 		return
 	}
-	resume, err := r.predictionRPC(job.ctx, frames, "thread/resume", map[string]any{"threadId": command.Target.ThreadID})
+	params := map[string]any{"threadId": command.Target.ThreadID}
+	if catchUp {
+		params["excludeTurns"] = true
+	}
+	resume, err := r.predictionRPC(job.ctx, frames, "thread/resume", params)
 	if err != nil {
 		return
 	}
@@ -293,8 +313,18 @@ func (r *codexBackendRuntime) preparePrediction(relayCtx context.Context, job *p
 	if json.Unmarshal(resume, &state) != nil || state.ModelProvider != "openai" || state.Model == "" || (state.CollaborationMode != nil && state.CollaborationMode.Mode == "plan") || slices.Contains(config.UnsupportedModels, state.Model) {
 		return
 	}
+	if catchUp {
+		command.Prediction.SourceTurnID = r.resolveCatchUpPredictionTurn(job, command, resume, expectedSource)
+		if command.Prediction.SourceTurnID == "" {
+			return
+		}
+	}
 	controls := r.predictionControlsForJob(job, token, identity, routing)
-	if !controls.Evaluated || !r.desktopPredictionAllowed(job.ctx, job.preference) {
+	if !controls.Evaluated || (catchUp && !waitCatchUpPredictionDelay(job.ctx, controls.CatchUpDelay)) {
+		return
+	}
+	if !catchUp && !r.desktopPredictionAllowed(job.ctx, job.preference) {
+		r.clearPredictionResultsForJob(job)
 		return
 	}
 	if !r.lockVerifiedPredictionAccount(job) {
@@ -305,8 +335,32 @@ func (r *codexBackendRuntime) preparePrediction(relayCtx context.Context, job *p
 	if watch := r.predictions.preferenceWatch; watch != nil && watch.invalidated {
 		return
 	}
+	if catchUp {
+		if job.sourceStale {
+			return
+		}
+		// Account verification can wait on a probe, so recheck the persisted
+		// preference before serving a cache hit without a native sample response.
+		if !r.desktopPredictionAllowed(job.ctx, job.preference) {
+			clear(r.predictions.results)
+			return
+		}
+		if cached, ok := r.predictions.results[command.Target.ThreadID]; ok && samePredictionPrincipal(cached.principal, job.principal) &&
+			cached.result.SourceTurnID == command.Prediction.SourceTurnID {
+			r.publishCatchUpPredictionLocked(relayCtx, job, sender, cached.result)
+			completed = true
+			return
+		}
+		if config.CatchUpSampleRate <= r.predictions.sample() {
+			result := agentproto.PredictionResult{SourceTurnID: command.Prediction.SourceTurnID}
+			r.cachePredictionResultLocked(job, result)
+			r.publishCatchUpPredictionLocked(relayCtx, job, sender, result)
+			completed = true
+			return
+		}
+	}
 	r.translator.SetPredictionPolicy(controls.ModerationPolicy)
-	outbound, err := r.translator.TranslatePredictionRequest(command, codex.PredictionOptions{Prompt: config.Prompt, PromptWithSchema: config.PromptWithSchema, Effort: config.Effort, GenerationTrigger: "live", InterruptOnCancel: controls.InterruptOnCancel && predictionInterruptSupported(r.nativeUserAgent)})
+	outbound, err := r.translator.TranslatePredictionRequest(command, codex.PredictionOptions{Prompt: config.Prompt, PromptWithSchema: config.PromptWithSchema, Effort: config.Effort, GenerationTrigger: trigger, InterruptOnCancel: controls.InterruptOnCancel && predictionInterruptSupported(r.nativeUserAgent)})
 	if err != nil {
 		return
 	}
@@ -342,8 +396,45 @@ func (r *codexBackendRuntime) waitPredictionSample(job *predictionJob, timer *ti
 	r.endPredictionJobLocked(job, false)
 	r.cancelNativePredictionLocked(job)
 	r.mu.Unlock()
-	_ = sender.SendEvents([]agentproto.Event{{Kind: agentproto.EventThreadPredictionResult, CommandID: command.CommandID,
-		ThreadID: command.Target.ThreadID, Prediction: &agentproto.PredictionResult{SourceTurnID: command.Prediction.SourceTurnID}}})
+	_ = sender.SendEvents([]agentproto.Event{predictionEmptyResult(command)})
+}
+
+func (r *codexBackendRuntime) observePredictionSampleLocked(event agentproto.Event) (agentproto.Event, bool) {
+	if event.Kind != agentproto.EventThreadPredictionResult || r.predictions == nil {
+		return event, true
+	}
+	job := r.predictions.jobs[event.CommandID]
+	if job == nil {
+		return event, true
+	}
+	if job.ctx.Err() != nil {
+		r.endPredictionJobLocked(job, false)
+		return agentproto.Event{}, false
+	}
+	if job.sourceStale && job.command.Prediction.GenerationTrigger == agentproto.PredictionTriggerCatchUp {
+		r.endPredictionJobLocked(job, false)
+		return predictionEmptyResult(job.command), true
+	}
+	if !r.predictionResultAllowedLocked(job, event) {
+		return r.invalidatePredictionPreferenceLocked(), true
+	}
+	if r.predictionAccount.probeID != "" && (predictionHasSuggestion(event) || reusablePredictionResult(job, event)) {
+		// Keep the original sample deadline while its authenticated principal is verified.
+		job.accountHeld = &event
+		return agentproto.Event{}, false
+	}
+	r.finishPredictionSampleLocked(job, event)
+	return event, true
+}
+
+func (r *codexBackendRuntime) finishPredictionSampleLocked(job *predictionJob, event agentproto.Event) {
+	published := predictionHasSuggestion(event)
+	if reusablePredictionResult(job, event) && job.principal.UserID != "" &&
+		samePredictionPrincipal(r.predictionAccount.principal, job.principal) &&
+		(published || r.desktopPredictionAllowed(job.ctx, job.preference)) {
+		r.cachePredictionResultLocked(job, *event.Prediction)
+	}
+	r.endPredictionJobLocked(job, published)
 }
 
 func (r *codexBackendRuntime) CancelPredictions() {
@@ -371,6 +462,7 @@ func (r *codexBackendRuntime) cancelPredictionJobsLocked() {
 	if r.predictions == nil {
 		return
 	}
+	clear(r.predictions.results)
 	for id, job := range r.predictions.jobs {
 		job.cancel()
 		r.cancelNativePredictionLocked(job)

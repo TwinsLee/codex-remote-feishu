@@ -387,7 +387,7 @@ func (s *Service) handleTargetPickerConfirm(surface *state.SurfaceConsoleRecord,
 	}
 	if !view.CanConfirm {
 		if view.ConfirmValidatesOnSubmit {
-			return s.dispatchTargetPickerConfirmed(surface, flow, record, view)
+			return s.dispatchTargetPickerConfirmed(surface, flow, record, view, actorUserID)
 		}
 		message := "请选择工作区和会话后再确认。"
 		switch view.Page {
@@ -414,10 +414,10 @@ func (s *Service) handleTargetPickerConfirm(surface *state.SurfaceConsoleRecord,
 		}
 		return []eventcontract.Event{s.targetPickerViewEvent(surface, view, false)}
 	}
-	return s.dispatchTargetPickerConfirmed(surface, flow, record, view)
+	return s.dispatchTargetPickerConfirmed(surface, flow, record, view, actorUserID)
 }
 
-func (s *Service) dispatchTargetPickerConfirmed(surface *state.SurfaceConsoleRecord, flow *activeOwnerCardFlowRecord, record *activeTargetPickerRecord, view control.FeishuTargetPickerView) []eventcontract.Event {
+func (s *Service) dispatchTargetPickerConfirmed(surface *state.SurfaceConsoleRecord, flow *activeOwnerCardFlowRecord, record *activeTargetPickerRecord, view control.FeishuTargetPickerView, actorUserID string) []eventcontract.Event {
 	if surface == nil {
 		return nil
 	}
@@ -440,6 +440,7 @@ func (s *Service) dispatchTargetPickerConfirmed(surface *state.SurfaceConsoleRec
 	switch kind {
 	case control.FeishuTargetPickerSessionThread:
 		events = s.useThreadPreservingTargetPicker(surface, threadID, true)
+		events = append(events, s.armPredictionCatchUp(surface, threadID, actorUserID)...)
 		succeeded = targetPickerThreadReady(surface, threadID)
 	case control.FeishuTargetPickerSessionNewThread:
 		events = s.enterTargetPickerNewThread(surface, workspaceKey)

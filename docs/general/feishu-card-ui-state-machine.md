@@ -1,8 +1,8 @@
 # Feishu 卡片 UI 状态机
 
 > Type: `general`
-> Updated: `2026-12-03`
-> Summary: 记录助手过程回复的 Markdown 富文本投递、私聊去重复引用和群聊来源保留边界。
+> Updated: `2026-12-04`
+> Summary: 补充旧会话 catch_up 复用原建议卡、源轮次绑定和同源展示去重边界。
 
 ## 1. 文档定位
 
@@ -853,6 +853,8 @@ MCP request 卡片当前新增的可视语义：
 因此新 App 不会沿用同一 GatewayID 下旧机器人的 surface owner、card owner 或 callback runtime。旧 generation 在 gate 关闭后到达的 callback 会被拒绝进入业务 handler；已经进入的 callback 会先完成，再由 identity transition 统一清理其结果。pending transition 会在 durable 清理或 identity commit 失败时保留不可撤回的清理栅栏，后续即使配置改回旧 AppID，也必须先清掉旧 generation 的 card owner；`/bendtomywill` 的 turn patch flow/transaction 也属于这组 card runtime，不能在新 bot identity 下继续投递。这个边界与 `daemon_lifecycle_id` 互补：前者隔离同一 daemon 内的 bot identity 代次，后者隔离 daemon 重启代次。
 
 ### 6.5 Predictions 建议与编辑草稿的 freshness
+
+显式选回已有会话的 `catch_up` 复用以下建议页、编辑表单和显式发送动作，不增加 callback kind 或自动发送入口。发起用户必须来自本次确认，缺少操作者时保留原选择行为但不补取，不借用上次 surface 用户。源轮次由 wrapper 私有有界原生查询确认，daemon 只绑定当前选择对应的采样 command；相同 thread 被切走再选回也不能接收第一份迟到结果。已经展示过的同用户/surface/instance/thread/源轮次不重复追加补取卡，旧卡不会恢复操作权；无法补取时直接输入仍可用。staged 附件、待发送正文、排队工作和待回答问题存在时保守跳过。
 
 Predictions 通过独立的“下一句建议”页面展示单条建议；“采用并编辑”使用 `page_local_action`，经同步 callback 原位替换为独立编辑表单；采用及可恢复的同步校验拒绝返回的 view 不带 `MessageID`，避免误投影成后台 patch 再与 callback 竞争，记录本身仍保留原卡 ID 供后续失败恢复使用；表单首次填入建议，使用 `multiline_text` 支持换行，输入框 `width=fill` 自适应卡片宽度且标签置于上方；用户可修改或清空，清空后不会重新填入建议，“发送”使用 `page_local_submit` 提交给原会话。两种动作都在 callback 的 `request_id` 携带原采样 command ID，gateway 还原为 `PredictionID`，仅用于关联建议及提交。
 

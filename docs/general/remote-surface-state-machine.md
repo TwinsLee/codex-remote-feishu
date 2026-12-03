@@ -1,8 +1,8 @@
 # Remote Surface 核心状态机
 
 > Type: `general`
-> Updated: `2026-12-02`
-> Summary: 补充飞书长连接有界心跳检测、单连接恢复与入站确认诊断边界。
+> Updated: `2026-12-04`
+> Summary: 补充显式选回旧会话的官方 catch_up 建议、原生有界源核验与上下文失效边界。
 > 1. visible 但 contract mismatch 的 workspace/session 仍然可见，不会再被 `/list`、`/use`、workspace recency、target picker 直接吞掉；
 > 2. 这些 mismatch 候选不会再假装“可直接接管”；
 > 3. detached `/use`、headless exact-thread restore、workspace attach、startup resume、`/mode` backend switch、`/claudeprofile`、`/codexprofile`、`/opencodeprofile` 现在都会统一先判定 `attach visible compatible / reuse managed compatible / restart managed incompatible / fresh-start matching headless / reject`，而不是各自维护平行 continuation；
@@ -1268,7 +1268,13 @@ review mode 第一版当前不是新的 route state，而是挂在 surface 上�
 
 当前实现以每个 surface 一条内存记录保存 Predictions，daemon 重启不恢复。记录绑定用户、surface、原实例、thread、源 turn 和采样 command ID；重复完成事件不会为同一源轮次再次生成建议。状态依次为采样中、可采用、编辑草稿，失效后不再接受旧结果或动作。
 
-触发入口仅限 headless Codex 中来自用户普通输入、成功完成且无错误的根会话轮次。wrapper 必须显式声明 `threadPrediction`，实例在线且无活动 turn；surface 必须仍选中原实例和 thread，无待启动实例、活动或排队输入、待答请求及未提交的异步问题，thread 不能是 fork、review 或其他辅助线程，也不能有 active Goal。不能只凭 wrapper 能力声明推断 CLI 已支持 `thread/sample`；不支持时按 [协议合同 5.4.3.2](./relay-protocol-spec.md#5432-predictions-旁路采样合同) 在本连接内停采并提示一次。
+`live` 入口限 headless Codex 中来自用户普通输入、成功完成且无错误的根会话轮次。wrapper 必须显式声明 `threadPrediction`，实例在线且无活动 turn；surface 必须仍选中原实例和 thread，无待启动实例、活动或排队输入、待答请求及未提交的异步问题，thread 不能是 fork、review 或其他辅助线程，也不能有 active Goal。不能只凭 wrapper 能力声明推断 CLI 已支持 `thread/sample`；不支持时按 [协议合同 5.4.3.2](./relay-protocol-spec.md#5432-predictions-旁路采样合同) 在本连接内停采并提示一次。
+
+`catch_up` 只由显式选择已有会话产生内存意图，并要求额外声明 `threadPredictionCatchUp`。直接选择、选择卡确认与确认接管均绑定本次确认的非空操作者，不借用 surface 上次用户；结果返回时还要核对当前用户。选择需要启动托管实例时，意图绑定该次启动的 instance/thread/期限，成功恢复实际选择后才准备；自动重连、恢复、原生焦点变化、`/status` 和新会话入口不自行创建意图。新用户动作清除未完成意图。准备与结果还要求没有 staged 附件和待发送正文，不占用现有输入或执行队列。
+
+目录刷新和 `Loaded` 不足以确定补取源。wrapper 先私有 metadata resume，再使用 `thread/turns/list {limit:1,itemsView:"notLoaded",sortDirection:"desc"}` 核实最新轮次；这些 RPC 只由私有请求 ID 关联，不进入普通 resume 后启动任务的路径。原生目标必须匹配、已持久化、为可确认的普通根线程且 runtime 为 idle；最新记录必须有 ID 和明确终态，显式自动任务标记会跳过。缺失、错误、不支持或无法确认即返回空结果，不全量加载历史、不降级普通 turn。`expectedTurnId` 在最终采样时继续核对最新源。
+
+catch_up request 初始可没有源 turn，只有当前采样 command/原实例/原 thread 仍有效的结果才能冻结其源 ID；A→B→A 不复用第一份 A 的 command。wrapper 按 principal/thread/源轮次复用已完成的建议或空结果，新原生轮次、身份和偏好失效清缓存。飞书还对同 surface/instance/thread/发起人的已展示 catch_up 源做内存去重，保守避免重复切换刷卡；旧卡不会因此恢复操作权。上述缓存不持久化，正常直接输入始终沿原路径可用。
 
 采样响应按桌面 `sampleThread` 的边界由 wrapper 等待 30 秒，从原生 `thread/sample` 发出时开始计时；正文投递、鉴权、配置获取和会话准备不扣减采样时间。超时由 wrapper 尽力取消原采样并回传空结果，orchestrator 消费一次后结束等待，不再按正文结束时间丢弃仍有效的结果。准备阶段的各次原生 RPC 沿用桌面的单请求 30 秒响应上限，配置 HTTP 请求服从当前取消上下文，不另加全流程期限。建议和编辑草稿也不另加本地年龄上限，只按原用户、实例、thread 与源轮次的上下文是否仍有效判断。daemon 收到新输入、原生轮次开始、焦点变化、当前目标切换或实例断线时，原建议失效；pending 采样向原实例发送取消，迟到成功也不能复活旧记录。结果、采用和发送均重新核对上述绑定、当前空闲条件及有效期；不能把上一轮建议转投到新 thread，也不能让跨用户、重复或旧轮次回调启动任务。
 
@@ -1995,6 +2001,8 @@ retained-offline overlay 额外规则：
 3. `/help` 这类静态目录卡、apply 终态、request prompt 终态，以及 bare `/upgrade` / `/debug` 的状态卡与 upgrade 重启后结果 notice 等仍然沿用 append-only 消息语义，不在这轮同步回包范围内；当前例外是 `/upgrade latest` 一旦进入 daemon owner-card 流，会在同一张升级卡上继续 patch 到 confirm/running/restarting。
 
 ## 8. 当前死状态审计结论
+
+2026-12-04 catch_up 审计：补取不增加路由或输入 gate，准备失败、取消或无建议时仍可正常输入；托管恢复只消费显式确认的临时意图，沿用原恢复期限与 `/detach` 退出。选择卡、确认接管、用户身份缺失/变化、待发送正文、附件与 A→B→A 已补回归，未发现本次改动新增的无出口状态。
 
 这轮按当前实现重新审计后，以下几类 bug-grade 半死状态已经收口：
 

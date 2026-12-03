@@ -283,6 +283,7 @@ func (s *Service) attachSurfaceToKnownThreadWithOverlayCleanup(surface *state.Su
 		events = append(events, s.replayThreadUpdate(surface, inst, view.ThreadID)...)
 	}
 	events = append(events, s.maybeRequestThreadRefresh(surface, inst, view.ThreadID)...)
+	events = append(events, s.resumePredictionCatchUp(surface)...)
 	return events
 }
 

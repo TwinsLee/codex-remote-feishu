@@ -84,7 +84,7 @@ type predictionPreferenceWatch struct {
 }
 
 // Desktop clears an in-flight or published prediction when its setting changes.
-// Watch the persisted atom while a relay-visible suggestion may exist. Desktop
+// Watch the persisted atom while a relay-visible suggestion or a cached result may exist. Desktop
 // loads the native config fallback into SettingsStore at startup, so polling
 // for edits to the native config would introduce a different live behavior.
 func (r *codexBackendRuntime) watchPredictionPreferenceLocked(relayCtx context.Context, preference *predictionPreferenceState, sender relayEventSender) {
@@ -137,7 +137,7 @@ func (r *codexBackendRuntime) stopPredictionPreferenceWatchLocked() {
 
 func (r *codexBackendRuntime) stopIdlePredictionPreferenceWatchLocked() {
 	watch := r.predictions.preferenceWatch
-	if watch == nil || watch.published || watch.invalidated {
+	if watch == nil || watch.published || watch.invalidated || len(r.predictions.results) != 0 {
 		return
 	}
 	for _, job := range r.predictions.jobs {

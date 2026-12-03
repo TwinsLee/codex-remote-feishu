@@ -92,6 +92,9 @@ func EffectiveCapabilitiesForBackend(backend Backend, caps Capabilities) Capabil
 	if caps.ThreadPrediction {
 		base.ThreadPrediction = true
 	}
+	if caps.ThreadPredictionCatchUp {
+		base.ThreadPredictionCatchUp = true
+	}
 	if caps.RequestRespond {
 		base.RequestRespond = true
 	}

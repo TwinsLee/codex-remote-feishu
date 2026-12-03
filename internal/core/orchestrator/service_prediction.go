@@ -16,6 +16,7 @@ type predictionRecord struct {
 	Pending, Draft, Canceled                                       bool
 	EditedText, MessageID, SendQueueItemID, SendCommandID          string
 	Submitting                                                     bool
+	GenerationTrigger                                              string
 }
 
 func (s *Service) predictionTargetCurrent(p *predictionRecord) bool {
@@ -28,6 +29,9 @@ func (s *Service) predictionTargetCurrent(p *predictionRecord) bool {
 		!s.surfaceIsHeadless(surface) || s.surfaceBackend(surface) != agentproto.BackendCodex || surface.Abandoning ||
 		(surface.RouteMode != state.RouteModePinned && surface.RouteMode != state.RouteModeFollowLocal) ||
 		surface.PendingHeadless != nil || (!ownSubmission && (surface.ActiveQueueItemID != "" || len(surface.QueuedQueueItemIDs) != 0)) || activePendingRequest(surface) != nil {
+		return false
+	}
+	if p.GenerationTrigger == agentproto.PredictionTriggerCatchUp && (p.ActorUserID != surface.ActorUserID || !predictionCatchUpInputClean(surface)) {
 		return false
 	}
 	inst := s.root.Instances[p.InstanceID]
@@ -91,7 +95,7 @@ func predictionCommandEvent(p *predictionRecord, kind agentproto.CommandKind, id
 		Command: &agentproto.Command{CommandID: id, Kind: kind,
 			Origin:     agentproto.Origin{Surface: p.SurfaceID, UserID: p.ActorUserID},
 			Target:     agentproto.Target{ThreadID: p.ThreadID},
-			Prediction: agentproto.PredictionCommand{InstanceID: p.InstanceID, SourceTurnID: p.SourceTurnID, RequestCommandID: p.ID}}}
+			Prediction: agentproto.PredictionCommand{InstanceID: p.InstanceID, SourceTurnID: p.SourceTurnID, RequestCommandID: p.ID, GenerationTrigger: p.GenerationTrigger}}}
 }
 
 func (s *Service) invalidatePrediction(p *predictionRecord) []eventcontract.Event {
@@ -111,6 +115,11 @@ func (s *Service) invalidatePrediction(p *predictionRecord) []eventcontract.Even
 }
 
 func (s *Service) predictionActionPrelude(surface *state.SurfaceConsoleRecord, action control.Action) []eventcontract.Event {
+	switch action.Kind {
+	case control.ActionStatus, control.ActionReactionCreated, control.ActionMessageRecalled:
+	default:
+		delete(s.predictionCatchUpTargets, surface.SurfaceSessionID)
+	}
 	switch action.Kind {
 	case control.ActionPredictionAccept, control.ActionPredictionSend, control.ActionStatus,
 		control.ActionReactionCreated, control.ActionMessageRecalled:
@@ -132,6 +141,7 @@ func (s *Service) invalidateInstancePredictions(instanceID string) []eventcontra
 
 func (s *Service) forgetInstancePredictions(instanceID string) {
 	s.invalidateInstancePredictions(instanceID)
+	s.clearPredictionCatchUpHistory(instanceID)
 	delete(s.predictionUnsupported, instanceID)
 }
 
@@ -186,12 +196,19 @@ func (s *Service) applyPredictionResult(instanceID string, event agentproto.Even
 			s.predictionUnsupported[instanceID] = true
 			return notice(s.root.Surfaces[p.SurfaceID], "predictions_unsupported", "当前 Codex 不支持下一句建议；本次连接已停止请求建议。普通对话可以继续。")
 		}
-		if event.ErrorMessage != "" || event.Prediction == nil || event.Prediction.SourceTurnID != p.SourceTurnID {
+		if p.GenerationTrigger == agentproto.PredictionTriggerCatchUp && p.SourceTurnID == "" && event.Prediction != nil {
+			p.SourceTurnID = strings.TrimSpace(event.Prediction.SourceTurnID)
+		}
+		if event.ErrorMessage != "" || event.Prediction == nil || p.SourceTurnID == "" || event.Prediction.SourceTurnID != p.SourceTurnID {
 			p.Canceled = true
 			return nil
 		}
 		p.Suggestion = event.Prediction.Suggestion
 		if p.Suggestion == "" {
+			p.Canceled = true
+			return nil
+		}
+		if p.GenerationTrigger == agentproto.PredictionTriggerCatchUp && !s.markPredictionCatchUpShown(p) {
 			p.Canceled = true
 			return nil
 		}

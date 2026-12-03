@@ -35,6 +35,7 @@ type predictionConfig struct {
 	Effort            *string
 	UnsupportedModels []string
 	LiveSampleRate    float64
+	CatchUpSampleRate float64
 }
 
 type predictionConfigCache struct {
@@ -161,18 +162,18 @@ func parsePredictionConfig(raw []byte) (predictionConfig, error) {
 	if xutil.TrimECMAScriptSpace(promptWithSchema) == "" && xutil.TrimECMAScriptSpace(*config.Prompt) == "" {
 		return predictionConfig{}, errors.New("invalid official prediction prompt")
 	}
-	rate := 1.0
-	for _, value := range []json.RawMessage{config.LiveSampleRate, config.CatchUpSampleRate} {
+	liveRate, catchUpRate := 1.0, 1.0
+	for _, sample := range []struct {
+		value json.RawMessage
+		rate  *float64
+	}{{config.LiveSampleRate, &liveRate}, {config.CatchUpSampleRate, &catchUpRate}} {
+		value := sample.value
 		if len(value) == 0 {
 			continue
 		}
-		var parsed float64
-		if string(value) == "null" || json.Unmarshal(value, &parsed) != nil || parsed < 0 || parsed > 1 {
+		if string(value) == "null" || json.Unmarshal(value, sample.rate) != nil || *sample.rate < 0 || *sample.rate > 1 {
 			return predictionConfig{}, errors.New("invalid official prediction sample rate")
 		}
-	}
-	if len(config.LiveSampleRate) > 0 {
-		_ = json.Unmarshal(config.LiveSampleRate, &rate)
 	}
 	var unsupported []string
 	if len(config.UnsupportedModels) > 0 {
@@ -192,7 +193,7 @@ func parsePredictionConfig(raw []byte) (predictionConfig, error) {
 	if *config.Effort != "" {
 		effort = config.Effort
 	}
-	return predictionConfig{Enabled: *config.Enabled, Prompt: *config.Prompt, PromptWithSchema: promptWithSchema, Effort: effort, UnsupportedModels: unsupported, LiveSampleRate: rate}, nil
+	return predictionConfig{Enabled: *config.Enabled, Prompt: *config.Prompt, PromptWithSchema: promptWithSchema, Effort: effort, UnsupportedModels: unsupported, LiveSampleRate: liveRate, CatchUpSampleRate: catchUpRate}, nil
 }
 
 // The cache stores configuration only; native tokens never enter it.
@@ -309,6 +310,7 @@ type predictionRuntime struct {
 
 	canceledRequests    [predictionCanceledRequestLimit]string
 	nextCanceledRequest int
+	results             map[string]predictionCachedResult
 
 	configMu           sync.Mutex
 	cache              map[string]predictionConfigCache

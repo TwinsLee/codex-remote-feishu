@@ -77,6 +77,8 @@ type Service struct {
 	pendingGoalFingerprints   map[string]pendingGoalFingerprint
 	predictions               map[string]*predictionRecord
 	predictionUnsupported     map[string]bool
+	predictionCatchUpTargets  map[string]predictionCatchUpSelection
+	predictionCatchUpShown    map[predictionCatchUpContext]string
 }
 
 type itemBuffer struct {
@@ -496,8 +498,10 @@ func (s *Service) ApplySurfaceAction(action control.Action) (result []eventcontr
 		events = s.controlRequest(surface, action)
 	case control.ActionUseThread:
 		events = s.useThread(surface, action.ThreadID, action.AllowCrossWorkspace)
+		events = append(events, s.armPredictionCatchUp(surface, action.ThreadID, action.ActorUserID)...)
 	case control.ActionConfirmKickThread:
 		events = s.confirmKickThread(surface, action.ThreadID)
+		events = append(events, s.armPredictionCatchUp(surface, action.ThreadID, action.ActorUserID)...)
 	case control.ActionCancelKickThread:
 		events = notice(surface, "kick_cancelled", "已取消强踢。")
 	case control.ActionFollowLocal:
@@ -559,6 +563,7 @@ func (s *Service) ApplyAgentEvent(instanceID string, event agentproto.Event) (re
 	case agentproto.EventThreadPredictionResult:
 		return s.filterEventsForSurfaceVisibility(s.applyPredictionResult(instanceID, event))
 	case agentproto.EventThreadPredictionInvalidated:
+		s.clearPredictionCatchUpHistory(instanceID)
 		return s.filterEventsForSurfaceVisibility(s.invalidateInstancePredictions(instanceID))
 	}
 	if canceled := s.predictionEventPrelude(instanceID, event); len(canceled) != 0 {

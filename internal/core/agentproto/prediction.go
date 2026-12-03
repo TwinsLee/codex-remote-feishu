@@ -1,9 +1,15 @@
 package agentproto
 
+const (
+	PredictionTriggerLive    = "live"
+	PredictionTriggerCatchUp = "catch_up"
+)
+
 type PredictionCommand struct {
-	SourceTurnID     string `json:"sourceTurnId,omitempty"`
-	InstanceID       string `json:"instanceId,omitempty"`
-	RequestCommandID string `json:"requestCommandId,omitempty"`
+	GenerationTrigger string `json:"generationTrigger,omitempty"`
+	SourceTurnID      string `json:"sourceTurnId,omitempty"`
+	InstanceID        string `json:"instanceId,omitempty"`
+	RequestCommandID  string `json:"requestCommandId,omitempty"`
 }
 
 type PredictionResult struct {

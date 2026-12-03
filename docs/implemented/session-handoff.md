@@ -2,7 +2,7 @@
 
 > Type: `implemented`
 > Updated: `2026-12-04`
-> Summary: 两机运行版、测试隔离与旧会话 catch_up 源码实现；本机单次部署已获授权，等待全局空闲。
+> Summary: 本机 catch_up 已切换但 Codex2 恢复失败；原会话原生目录已修正，Remote 恢复记录等待空闲重载验收。
 
 ## 1. 接续时先读
 
@@ -221,7 +221,7 @@ maimai 的原始备份/完整部署报告仍在远端：
 
 ## 10. 2026-12-04 新会话接续状态
 
-第 10.1—10.6 节保留当日 00:05 的只读接续快照；之后用户授权的 catch_up 源码实现见第 10.7 节，本机部署等待记录见第 10.8 节。这些记录不代表重新核对了 GitHub PR，maimai 本轮不动。
+第 10.1—10.6 节保留当日 00:05 的只读接续快照；之后的 catch_up 源码实现见第 10.7 节，本机切换与恢复失败见第 10.8 节，Codex2 原会话目录修正和当前验收入口见第 10.9 节。这些记录不代表重新核对了 GitHub PR，maimai 本轮不动。
 
 ### 10.1 当前目标与已完成的只读复核
 
@@ -313,7 +313,7 @@ maimai 的原始备份/完整部署报告仍在远端：
 - 代码只提交/推送既有 `feat/feishu-fast-status`，实际 HEAD 以 Git 为准；本机与 maimai 的 `ef8169fc` 运行版不因本次源码提交改变。本次无构建安装、配置写入、服务重启、上游同步或新 PR，未进行真实飞书功能验收。
 - 用户所说 Codex2 已确认是本机另一飞书 bot（display name `codex2`，内部 gateway `codex-hwbuster`），其卡顿修复在另一项目进行；不要与 maimai 同名 bot 混淆。本次未接管该调查、未写其工作目录，附件、新会话建议及其他暂缓项不在范围内。
 
-### 10.8 本机 catch_up 单次部署：已授权，等待本条会话结束后空闲切换
+### 10.8 本机 catch_up 部署：程序已切换，Codex2 恢复验收失败
 
 用户随后授权部署本机测试，要求先确认 Codex2 空闲、保留配置、maimai 不动。本轮实时 GET 确认 Codex2 原选中会话 `01a2369a-d16b-79a2-bc0a-ed2754469d12` 的 runtime 为 idle，无活动 turn、排队输入或待恢复状态；本机唯一 active turn 是当前 `codex-jiucuo` 对话。四个 bot 共用 daemon，因此不能在当前回复执行期间自行中断它。
 
@@ -321,5 +321,16 @@ maimai 的原始备份/完整部署报告仍在远端：
 - 新建单次控制器，等待当前回复结束，并要求所有本机 bot 连续至少 15 秒无 active/pending turn、实例活动、运行/排队输入、待回答、请求 capture、review 或 headless 过渡。任何新工作重置计时；30 分钟仍忙则退出，不强制重启。
 - 停服前重新核对旧 PID、二进制散列、配置/安装元数据/plist/Codex 配置散列及实际加载环境。只顺序停止旧服务、原子替换二进制、从原 plist 启动，不重叠生命周期操作；身份或配置独立变化则取消。
 - 恢复验收必须确认新 PID/候选散列/构建身份、9500/9501 health、四个 gateway、原选中 thread/workspace，以及 online Codex wrapper 显式声明 `threadPredictionCatchUp`；配置与加载环境保持一致。失败时不对新近变忙或身份未知的服务强制回滚。
-- 私有单次记录：`~/.local/share/codex-remote/handoffs/2026-12-04-local-catch-up-deploy-6_gcyuk9/`，含 `baseline.json`、`candidate.json`、`controller-gates.json`、`controller.log` 和 `verification.json`。**本节写入时尚未切换；只有该次记录的 `phase=deployed_verified` 才表示完成**，不能用候选存在、控制器 PID 或本条回复替代验收。接续时先只读查看记录和实时身份，不重跑历史控制器。
+- 私有单次记录：`~/.local/share/codex-remote/handoffs/2026-12-04-local-catch-up-deploy-6_gcyuk9/`，含 `baseline.json`、`candidate.json`、`controller-gates.json`、`controller.log` 和 `verification.json`。实际于北京时间 01:39 切换到 `feat/feishu-fast-status@40417daa`，新 PID 快照 `43450`，二进制 SHA-256 `26225927bd548d5f3fe0372c1c521ff17f8f8709f34233fdcb3b9495e6c8d839`；9500/9501 health 和四个 gateway 正常，本会话恢复，但 Codex2 原选择未恢复，**完整部署验收未通过**。控制器因新 daemon 正忙没有回滚，最终记录 `not_deployed_or_manual_check_required` / `new daemon is busy; rollback deferred`；这个名称不能反推程序未切换。该控制器已结束，不重跑。
 - maimai 本轮没有连接、部署或配置变更；真实飞书“选回旧会话出现建议”的用户交互验收仍待本机切换后进行。
+
+### 10.9 Codex2 原会话目录修正：原生已验证，等待 Remote 恢复记录重载
+
+用户明确授权把 Codex2 原 thread `01a2369a-d16b-79a2-bc0a-ed2754469d12` 的会话目录与恢复记录对齐到 `family-proxy`，保留原会话和上下文，不改其他配置，maimai 不动。
+
+- 根因已有切换前证据：实例与 surface 的实际工作区是 `~/projects/family-proxy`，但原会话的 CWD、原生目录索引及 Remote 持久恢复目标仍是不存在的 `~/projects/local-proxy`。磁盘目录没有被改回；重启读取了残留旧路径。相关恢复取值逻辑在本次 catch_up 增量中未改，部署前漏查了这个不一致。
+- 修正使用当前 CLI `0.173.0` 的[官方 `thread/settings/update`](https://github.com/openai/codex/blob/main/codex-rs/app-server/README.md)，只提交原 thread 的新 `cwd`。先用隔离副本验证：仅改会话头/索引不足以改变原生有效工作目录；官方更新会持久追加会话设置，同时调整匹配的 runtime workspace root。两次全新原生进程恢复均读到 `family-proxy`，模型、effort 与权限保持原值。
+- 实际原会话已追加同类设置记录；没有新建、fork、删除 thread，也没有发送测试正文。原有约 66 MB rollout 的全部字节作为前缀逐字保留。隔离原生状态进程只获准追加这一个 rollout，真实目录索引再以原 thread ID 和旧行内容作条件，只更新该行 `cwd`，其他列未改。新进程已验证原 thread 的有效 CWD 和 runtime workspace root 均为 `family-proxy`。
+- 历史 `session_meta` / `turn_context` 内的旧目录属于原上下文快照，保留不动；不要全局替换历史文本。当前有效会话设置和目录索引已更新，恢复应按当前值验证，不按历史里是否出现旧字符串判定失败。
+- Remote 运行时仍缓存旧恢复条目。新单次控制器会等本条回复结束，至少观察所有本机 bot 空闲 15 秒；新输入、轮次或队列活动标记变化会重置计时，停服前最后核对后立即停止。随后读取最新恢复文件，仅修改精确 Codex2 surface/用户条目的 `resumeThreadCWD` 与 `resumeWorkspaceKey`，再从原 plist 单次启动并观察；即使更正写入失败也恢复原服务，不重叠或盲目重复启动。其他条目、原 thread、Profile、模型权限、二进制、配置和加载环境均保留。独立改变目标、配置或等待超时则取消，不强制覆盖用户操作。独立只读复核和拥有的 fixture 故障注入均通过，不能替代真实恢复验收。
+- 私有当前验收入口：`~/.local/share/codex-remote/handoffs/2026-12-04-codex2-family-proxy-recovery/`。`native-repair-result.json` 的 `native_directory_aligned` 只证明原生修正，**尚不等于飞书恢复完成**；只有 `recovery-verification.json` 的 `phase=codex2_restored_verified` 才表示重启后原 thread、`family-proxy`、四个 bot、其他选择及配置/环境/历史前缀均通过验收。接续先读当前单次结果，不重跑历史控制器。

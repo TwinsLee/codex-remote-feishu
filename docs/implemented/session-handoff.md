@@ -1,16 +1,16 @@
 # 本机与 maimai 运维及开发交接
 
 > Type: `implemented`
-> Updated: `2026-12-03`
-> Summary: 记录 maimai 对齐本机 ef8169fc 运行版的部署验收，两机配置与加载环境保持原样。
+> Updated: `2026-12-04`
+> Summary: 两机运行版、源码与 PR 状态、测试隔离事故及修复、未完成事项和新会话接续边界。
 
 ## 1. 接续时先读
 
-这是交接入口，不是升级指令。第 2—7 节保留 2026-12-02 两机部署快照；12 月 3 日的本机展示修正见第 8 节，后续获授权的 maimai 对齐结果见第 9 节。当前两机部署以第 9 节为准，不要因为重开会话重启或重新部署。
+这是交接入口，不是升级指令。**先读第 10 节的当前接续状态**；第 9 节记录已完成的 maimai 部署，第 8 节记录展示修正，第 2—7 节主要保留 2026-12-02 的历史快照。不要因为重开会话重启或重新部署。
 
 1. 进入 `~/projects/codex-remote-feishu`，读本文件与该工作树的 `AGENTS.md`。
 2. 执行 `git status --short`、`bash scripts/dev/worktree-facts.sh`；版本和 PID 都是快照，需要时只读复核。
-3. 先核对第 9 节的两机部署结果；未获新任务，不额外升级、调整网络或切换业务会话。
+3. 按第 10 节区分运行程序、源码 HEAD、PR 和历史验收；未获新任务，只读确认接续，不额外升级、调整网络、同步上游或切换业务会话。
 
 当前唯一源码目录是 `~/projects/codex-remote-feishu`，已恢复为普通 Git 工作树。本地仅保留 `master`（跟踪 `upstream/master`）和 `feat/feishu-fast-status`（跟踪同名 origin 分支）；日常开发使用后者。原 `-fast`、`-v2.1.3` 工作树及两个失效临时 worktree 记录已清理。12 月 3 日已获后续授权，将 maimai 对齐本机展示修正版本，两机运行状态以第 9 节为准。各自配置、运行数据和独立诊断服务分别保留；分支不按机器划分。
 
@@ -33,7 +33,7 @@
 - 升级按严格二进制替换处理：保留配置、凭据、CLI 选择、安装元数据、LaunchAgent plist 以及实际加载环境。普通安装脚本可能重写 PATH，不能把重新安装当作等价操作。
 - 先核对主机、运行身份和空闲；活跃/排队 turn、待输入/确认、headless 过渡等都要检查。不得打断业务，禁止同一 daemon 重叠 stop/start/bootstrap。
 - 不改全局 Codex 配置、`respect_system_proxy`、CC Switch、系统代理、PAC、VPN、隧道或其他服务。网络变化必须先向用户说明并取得对应授权。
-- 本机网络的用户说明在 `~/.openclaw/workspace/notes/projects/本机稳定翻墙方案.md`；后续排查先读其当前版本，不把问题简化成只支持一种 PAC。
+- 本机网络说明的历史路径为 `~/.openclaw/workspace/notes/projects/本机稳定翻墙方案.md`；2026-12-04 只读核对时该文件已不存在。后续网络任务需先确认新的权威入口，不照旧路径操作、不猜替代位置，也不把问题简化成只支持一种 PAC。
 - maimai 的卡顿取证、队列/steer 日志、网络抓包需要保留；不能拿本机 plist/配置覆盖 maimai。
 - 用户两机都会切换两个 GPT 账号，希望两账号的下一句建议设置一致；本轮未写这些偏好。未来核对必须按 native 当前身份和桌面 owner 绑定，不能把某个账号缓存套给另一账号。
 - 建议功能除飞书展示/编辑层外，遵循官方桌面保存的开关、官方提示词、模型/effort、采样率和 policy。不自拟提示词、不强制生成、不自建替代推理 turn。
@@ -218,3 +218,84 @@ maimai 的原始备份/完整部署报告仍在远端：
 两机私有证据入口：`~/.local/share/codex-remote/handoffs/2026-12-03-maimai-commentary-upgrade/`。远端保留旧二进制与配置备份、切换前状态和 `verification.json`；`verification.final.json` 是独立只读复核，证明实际新 PID、程序散列、八个 gateway、实例、选中会话、配置和加载环境。单次控制器已完成，候选程序已清理；后续不要直接重跑。
 
 新增能力复用本机的真实展示验收；本轮未在 maimai 的八个 bot 中逐一发送测试消息或点击所有功能。
+
+## 10. 2026-12-04 新会话接续状态
+
+### 10.1 当前目标与已完成的只读复核
+
+用户准备重开会话，本轮只整理交接与验证事实；没有新的部署、配置、服务或网络变更授权。北京时间 00:05—00:06 重新读取两机身份、健康状态、配置散列与 GitHub 状态，证据放在私有目录 `~/.local/share/codex-remote/handoffs/2026-12-04-session-handoff/`。以下数量是此刻快照，业务随后可以正常变化，不能为“恢复快照”改会话选择。
+
+| 对象 | 本机 | maimai |
+| --- | --- | --- |
+| 运行源码 / 构建身份 | `ef8169fc` / `feat/feishu-fast-status@ef8169fc` | 同左 |
+| 二进制 SHA-256 | `981ac643b9a719d95bf3ea1eaa4c97d00a1947ca4667873df9887bd92999a09f` | 同左 |
+| PID / healthz | `21922` / HTTP 200 | `14439` / HTTP 200 |
+| gateway | 4/4 connected | 8/8 connected |
+| 在线实例 / 选中 surface 数 | 3 / 2 | 5 / 4 |
+| active / pending turn | 1（承载当前对话）/ 0 | 0 / 0 |
+| 配置、plist、安装元数据、全局 Codex 配置 | 四份文件散列与部署基线相同 | 四份文件散列与部署基线相同 |
+| 实际加载环境 | 散列与原基线相同 | 散列与原基线相同 |
+
+本机四个 gateway 是 `cc-clawhost`、`codex-hwbuster`、`codex-jiucuo`、`codex-twinslee`；maimai 八个是 `codex`、`codex-dasheng`、`codex2`、`codex2-2`、`codex3`、`codex3-2`、`codex4`、`codex4-2`。两机连接时间仍分别为 12 月 3 日 13:17:57、16:35:16；本轮未重启。maimai 单次部署控制器为 `deployed_verified`，候选程序已清理，两机安装事务已 `committed`，没有待接续的部署步骤。
+
+运行版不是“官方最新 master”。交接编辑前源码 HEAD 是 `61309b5283768f1af66d1103d38f5be8695ee2a1`，已推送 origin；其中 `e06478244c40bf95a92a41c2074d9f564a002c3c` 仅增加测试隔离修复，之后是交接文档。新的交接提交同样不需要构建、复制程序或重启。实际 HEAD 以 `git log -1` 为准。
+
+### 10.2 Git、目录与上游状态
+
+- 唯一源码目录仍是 `~/projects/codex-remote-feishu`，只有一个 worktree；本地分支只有 `master` 和 `feat/feishu-fast-status`，按主线/开发划分，不按机器划分。
+- `origin` 是用户 fork `TwinsLee/codex-remote-feishu`，`upstream` 是官方 `kxn/codex-remote-feishu`。开发分支跟踪同名 origin 分支。提交和推送使用既有开发分支，不新建长期分支或工作树。
+- 开始交接时唯一脏文件是 `AGENTS.md` 的六行本地改动，即已获用户同意的三条目录/临时文件规则；这是 **LOCAL-ONLY**，不得混进交接提交或官方 PR。其原始补丁另存在本轮私有归档，收尾须逐字恢复。
+- 已复核旧目录 `~/projects/feishu-live-check-20261120` 不存在，项目名前缀下只剩唯一源码目录；整理前的 Git bundle 本轮再次 `git bundle verify` 通过。未合入历史代码、必要记录和备份仍在第 7.2 节归档，不要解包成新的常驻源码目录。
+- 本轮刷新到 `upstream/master=6578f952ca08e8b9272a03e4ee6fa0e9986a7703`；最新 release 仍为 `v2.1.3`（`7ef88f6f`）。**只读取/更新了远端引用，没有合入或部署上游。**
+- 三个新 PR 的创建基线是 `3961b23e1503566e1f92e5a88d75199c18950a37`；此后上游新增四个提交，涉及多机 edge node、team/free group 路由、配置及生命周期，共 116 文件变化。未来对齐必须重新审查，不能沿用此前基线验收直接覆盖本机或 maimai。
+
+### 10.3 已提交的官方 PR 与 CI 边界
+
+以下状态在本轮通过 GitHub API 重新核对：
+
+| PR | 内容 | 当前状态 / 提交 |
+| --- | --- | --- |
+| [#937](https://github.com/kxn/codex-remote-feishu/pull/937) | 选中 workspace/session 完整信息 | OPEN，未合并 |
+| [#938](https://github.com/kxn/codex-remote-feishu/pull/938) | 长问题卡排版 | OPEN，未合并 |
+| [#939](https://github.com/kxn/codex-remote-feishu/pull/939) | 投递失败与重复提交 | OPEN，未合并 |
+| [#940](https://github.com/kxn/codex-remote-feishu/pull/940) | 子 workspace 历史 | OPEN，未合并 |
+| [#941](https://github.com/kxn/codex-remote-feishu/pull/941) | Goal 快结果被迟到 loading 卡覆盖 | OPEN，`130b61ea` |
+| [#942](https://github.com/kxn/codex-remote-feishu/pull/942) | 过程消息 Markdown/代码、私聊重复引用、引用回读 | OPEN，`d37074c7` |
+| [#943](https://github.com/kxn/codex-remote-feishu/pull/943) | daemon 测试继承真实配置路径的隔离漏洞 | OPEN，`46177ab6` |
+
+#937—940 对应代码已通过 `18f02fa5` 进入上游历史，但 PR 本身仍 OPEN；不要重复提单，也不要未经新授权替用户关闭、合并或评论。旧下一句建议 PR #936 曾关闭且未合并，不自动重提 macOS 绑定方案。
+
+#941—943 各一个独立提交，互不依赖，不含两机私有运维资料；其远端分支分别为 `pr/goal-result-order`、`pr/feishu-commentary-markdown`、`pr/test-config-isolation`，这些远端 PR 引用不等于新增本地开发分支。
+
+三个新 PR 的 CI 均已结束：macOS、Windows、Ubuntu、quality-linux 失败，release-artifacts 成功，publish-dev-release 跳过；**完整 CI 未通过**。Goal 新回归在 macOS/Linux、展示与配置隔离新回归在 macOS/Ubuntu/quality 均已看到通过证据；本轮 Windows 已下载日志中，展示回归有通过记录，另两个新回归未确认，不补推断。
+
+完整本机 macOS 测试的 11 个失败已在干净的精确 `3961b23e` 基线上复现。GitHub 其他已核对的既有失败包括 Claude prompt gating、Windows shell 的 `psmodulepath-fold` 和 Linux deleted/recreated inode：证据来自直接父提交 `7dbe1555` 的官方 run `46929056956`，父提交与基线仅差 modelcards；不能冒充精确基线自己的 CI。
+
+仍不能一概归为基线失败：#942 Ubuntu 的 `TestWrapperStartupRefreshBorrowsVSCodeThreadList`、#942 macOS 及 #943 quality 的 `TestTerminateProcessKillsDetachedSessionGroup`。相关路径不在这些 PR 改动内，但根因未证明；PR 描述已披露。不要为凑绿改无关代码，也不要宣称所有失败都已解释。详细用例名、RED/GREEN、日志、独立审查和 PR body 保留在 `2026-12-03-upstream-prs/`，当前状态快照见本轮 `prs-summary.json`、`ci-summary.json`。
+
+### 10.4 测试曾误写运行配置：原因、还原与已修复部分
+
+12 月 3 日测试从 bot 环境继承了 `CODEX_REMOTE_CONFIG=~/.config/codex-remote/config.json`。上游 daemon `TestMain` 虽隔离 HOME/XDG，却没有清除这个优先级更高的路径；三个既有 `TestAdminWebCommand*` 用例均存在 `ConfigureAdmin → profile catalog migration → WriteAppConfig` 触发路径，本次完整测试期间经该链路写入真实配置，但没有逐个用例的写入归属证据。迁移 store 使用临时 StateDir，泄漏的是配置文件路径。
+
+真实文件在 14:41:21 被改，15:02:33 完成还原。比对确认只有四项变化：新增 `antigravity`、新增 `deepseek`、`codex.profileCatalogMigrationVersion` 从 1 到 2、移除原为 `managed_shim` 的 `wrapper.integrationMode`；凭据及其余字段无差异。检查没有并发编辑后，已原子恢复原始备份字节，SHA-256 为 `11d1d95e10096e8c9aff0865d1856c03899c87bc51c24cb5e0bc96aa88dec53c`。后续多次验证四份配置/元数据、PID、二进制、加载环境和连接时间未变；不以在线状态推断每项业务从未受过瞬时 CPU 延迟影响。
+
+已修复并提交 #943，同时以 `e0647824` 回补当前本机源码：`TestMain` 在 `m.Run` 前清除继承的变量。子进程回归启动真实 TestMain 与迁移链，验证测试拥有的外部文件存在时字节不变、不存在时不被创建、子进程临时 XDG 正常迁移；单个测试仍可显式 `t.Setenv` 覆盖。旧代码 RED、新代码 GREEN 已验证，源码只涉及测试与测试规范，不改变运行程序。
+
+**后续测试仍要显式隔离**：先检查继承的 override，使用临时 HOME/XDG/CODEX_HOME/Claude/config/state 路径、受控测试配置，复用现有 Go 缓存而不复制，限制并发及优先级；对真实配置、运行状态、服务目录施加系统写保护，并禁止测试连接现有 localhost 9500/9501。前后比对配置散列与运行身份。不要在旧版本/上游临时检出后直接裸跑 `go test ./...`。
+
+第 7.1 节的 **Git hook 继承 GIT_DIR** 是另一个尚未永久修复的隔离漏洞，不包含在 #943 中。提交时仍须由临时私有 wrapper 清除 `git rev-parse --local-env-vars` 全部变量，再在上述配置隔离/系统保护下执行原 `.githooks/pre-commit` 的全部检查；不得 `--no-verify`。历史 wrapper 或已删除的临时根不能原样重跑。本轮只更新交接，不擅自扩大为修复 hook 的任务。
+
+### 10.5 未解决、待决策及不能扩大宣称的事项
+
+- maimai 会话 `01a237d2-0442-7ed2-969d-ca44787cda62` 曾于 12 月 3 日 10:14 左右长时间无响应，用户约十一分钟后发 `/status` 后恢复；之后还有 12:42 左右现场截图。现有材料不足以证明 `/status` 是恢复原因，也未证明卡顿根因或已经修复。展示修正和测试隔离修复均不是卡顿根因修复。
+- maimai queue/steer 诊断日志已经在代码中保留，具体见 `queue-steer-diagnostics.md`；既有 `~/codex-stall` 记录、管理员可读的 `/var/log/netcap` 抓包和相关私有取证保留，不因换会话清理。不要为观察现场自动发 `/status`、重启或切换会话，不重跑旧抓包/部署控制器，不写入其他项目。需要管理员读取时仍在 maimai 终端处理，不在聊天索取密码。
+- 去掉重复引用只针对明确识别的私聊过程消息；群聊、未知 surface 与最终答复保留引用合同。当前私聊真实客户端已获用户“显示正常”，会话已恢复；没有逐个 bot 或真实群聊客户端的全功能手工验收。
+- “说明与交互合成一张卡”仍待仔细讨论，未实施。媒体轻量回执、下一句建议 catch-up/new-thread、全账号偏好实时同步也未实施；原有其他边界见第 6 节。
+- 目录改名曾导致旧会话工作目录不存在，用户后来已确认恢复；不能臆造具体恢复步骤。若再发生，先核对原/现目录与持久绑定，不自动重建已清理的旧程序或工作树。
+- 网络说明旧入口缺失见第 2 节；这不阻塞本次交接，也不授权重建网络方案或改代理。
+
+### 10.6 记录位置与接手后的第一步
+
+公共交接只保留本文件一份；私有日志、配置备份、抓包和原始 JSON 不提交 Git。既有归档分别见第 7.2、8、9 节及 `~/.local/share/codex-remote/handoffs/2026-12-03-upstream-prs/`；本轮 `2026-12-04-session-handoff/README.md` 索引最新只读快照、归档可用性和最终提交状态。旧归档中的“当前”只代表其任务时间，不覆盖本节。
+
+新会话先读 `AGENTS.md` 和本节，核对工作树与现有两机运行身份后简短确认；没有待自动执行的部署、PR 操作或源码修复。所有新调查仍按具体新指令推进，不把本待办清单视为批量实施授权。

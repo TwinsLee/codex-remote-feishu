@@ -2,7 +2,7 @@
 
 > Type: `implemented`
 > Updated: `2026-12-04`
-> Summary: Codex2 原会话的运行、列表、会话头与恢复目录已对齐 family-proxy，真实空闲重载验收通过，maimai 未动。
+> Summary: Codex 源码迁至独立 projects/codex；Codex2 新实例启动被 0.174.0 托管安装失败阻断，原会话目录修正仍有效。
 
 ## 1. 接续时先读
 
@@ -338,3 +338,11 @@ maimai 的原始备份/完整部署报告仍在远端：
 - 旧证据保留在 `~/.local/share/codex-remote/handoffs/2026-12-04-codex2-family-proxy-recovery/`；**新的当前验收入口**为同级 `2026-12-04-codex2-directory-metadata-alignment/`。新 `recovery-verification.json` 的 `phase=codex2_restored_verified` 才表示真实修正与重载验收通过，`waiting_for_global_idle` 只表示等待。接续先读当前单次结果，不重跑两个历史控制器；最终恢复后还需用户真实继续对话确认上下文使用。
 - 用户截图的另一个报错是本会话 `codex_apps` MCP 认证握手 `401/token_expired`；本机原始协议日志显示北京时间 09:25:32 失败、09:25:34 重试后 `ready`，无需据此要求手动重新登录。它与 Codex2 旧目录回写分开处理，本轮未改登录凭据。
 - 最终实际于北京时间 **09:50:39** 完成，新 daemon PID 快照 `23697`；新目录的单次结果为 `codex2_restored_verified`、`patch_error=null`。用户随后确认全部会话恢复。再次只读核对：原 thread ID、实例 workspace、会话列表 CWD、首行 cwd/roots、原生目录索引及持久恢复两项路径均为 `family-proxy`；首行后的原历史字节完整，四个 gateway 均连接，其他原绑定、受保护配置和加载环境未变。原会话当前 `notLoaded` 是未发起新 turn 的状态，不以状态核对冒充已发送正文的上下文验收；不注入测试消息，也不再重启。最终复核存 `final-live-verification.json`。所有等待/恢复控制器均为一次性任务，后续不要重跑；maimai 本轮未连接或改动。
+
+### 10.10 Codex 源码归位与 Codex2 后续启动失败
+
+- 用户授权把原 lab 中的 Codex 仓迁到 `~/projects/codex`，后续在该目录维护。同文件系统整仓移动后，原 Git/目录 inode、HEAD `fcff6f6317b5`、分支 `experiment/connection-liveness`、remote、tracked diff 和所有新增测试散列一致；没有提交或清理既有 Rust 改动，没有更新上游。
+- 扩大旧路径检查后，共修正五个当前源码辅助入口（包含 `live-validation/run_live.py` 这一实际运行副本），统一 `CODEX_LIVENESS_SOURCE_ROOT` 默认新位置；实验当前说明及 family-proxy 的 README/STATUS/交接入口同步。原始日志、历史 manifest/快照和编译产物保留原路径文字；lab 的工具链/V8/缓存继续有效。迁移记录在 family-proxy 的 `docs/evidence/codex-source-relocation-20261204.md`，原件/散列存私有 `2026-12-04-codex-source-relocation/` 交接目录。
+- 用户随后反映 Codex2 一直无法恢复。实时核对原 thread `01a2369a-d16b-79a2-bc0a-ed2754469d12` 的原生索引、会话头 cwd/roots 仍全部为 `family-proxy`；该原会话在 10:44 仍完成交接回复。此次没有观察到旧路径回写。
+- 新错误是 `wrapper error: prepare private Codex child: install private Codex 0.174.0: signal: killed`。本机版本缓存 10:50:41 已发现 0.174.0，但 releases 仍只有 0.172.0/0.173.0；10:52:37 daemon 预热也报告安装失败。10:57:44 发起的 workspace 实例在 10:57:50 写出上述错误，直到 10:58:28 被 headless 45 秒门槛清理。源码中 wrapper 准备总期限为 5 秒，daemon 预热为 2 分钟，安装内部上限为 3 分钟；现有策略在已发现新版本但安装失败时拒绝启动旧版。已定位为升级安装阻断新实例，下载/安装为何未能及时完成仍需单独取证，不按错误字符串猜测网络根因。
+- 10:58:32 审计记录本用户在 Codex2 点击 `/detach`；此后 surface 与恢复记录清空符合该操作。不得把空选择误作历史丢失或擅自写回旧选择；原 thread 仍在。此次只调查，没有强制升级、修改自动更新策略、改配置、向 Codex2 发消息或重启服务，maimai 不动。后续处理应先明确完成托管运行时安装的维护范围，再由当前用户意图决定恢复哪个会话。

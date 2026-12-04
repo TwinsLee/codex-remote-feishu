@@ -2,7 +2,7 @@
 
 > Type: `implemented`
 > Updated: `2026-12-04`
-> Summary: 本机 catch_up 已切换但 Codex2 恢复失败；原会话原生目录已修正，Remote 恢复记录等待空闲重载验收。
+> Summary: Codex2 已重新绑定原会话；旧目录回写源头已在隔离副本定位，原会话头与恢复记录等待空闲对齐验收。
 
 ## 1. 接续时先读
 
@@ -324,13 +324,16 @@ maimai 的原始备份/完整部署报告仍在远端：
 - 私有单次记录：`~/.local/share/codex-remote/handoffs/2026-12-04-local-catch-up-deploy-6_gcyuk9/`，含 `baseline.json`、`candidate.json`、`controller-gates.json`、`controller.log` 和 `verification.json`。实际于北京时间 01:39 切换到 `feat/feishu-fast-status@40417daa`，新 PID 快照 `43450`，二进制 SHA-256 `26225927bd548d5f3fe0372c1c521ff17f8f8709f34233fdcb3b9495e6c8d839`；9500/9501 health 和四个 gateway 正常，本会话恢复，但 Codex2 原选择未恢复，**完整部署验收未通过**。控制器因新 daemon 正忙没有回滚，最终记录 `not_deployed_or_manual_check_required` / `new daemon is busy; rollback deferred`；这个名称不能反推程序未切换。该控制器已结束，不重跑。
 - maimai 本轮没有连接、部署或配置变更；真实飞书“选回旧会话出现建议”的用户交互验收仍待本机切换后进行。
 
-### 10.9 Codex2 原会话目录修正：原生已验证，等待 Remote 恢复记录重载
+### 10.9 Codex2 原会话目录修正：已重新绑定，旧目录回写待收口
 
 用户明确授权把 Codex2 原 thread `01a2369a-d16b-79a2-bc0a-ed2754469d12` 的会话目录与恢复记录对齐到 `family-proxy`，保留原会话和上下文，不改其他配置，maimai 不动。
 
 - 根因已有切换前证据：实例与 surface 的实际工作区是 `~/projects/family-proxy`，但原会话的 CWD、原生目录索引及 Remote 持久恢复目标仍是不存在的 `~/projects/local-proxy`。磁盘目录没有被改回；重启读取了残留旧路径。相关恢复取值逻辑在本次 catch_up 增量中未改，部署前漏查了这个不一致。
 - 修正使用当前 CLI `0.173.0` 的[官方 `thread/settings/update`](https://github.com/openai/codex/blob/main/codex-rs/app-server/README.md)，只提交原 thread 的新 `cwd`。先用隔离副本验证：仅改会话头/索引不足以改变原生有效工作目录；官方更新会持久追加会话设置，同时调整匹配的 runtime workspace root。两次全新原生进程恢复均读到 `family-proxy`，模型、effort 与权限保持原值。
 - 实际原会话已追加同类设置记录；没有新建、fork、删除 thread，也没有发送测试正文。原有约 66 MB rollout 的全部字节作为前缀逐字保留。隔离原生状态进程只获准追加这一个 rollout，真实目录索引再以原 thread ID 和旧行内容作条件，只更新该行 `cwd`，其他列未改。新进程已验证原 thread 的有效 CWD 和 runtime workspace root 均为 `family-proxy`。
-- 历史 `session_meta` / `turn_context` 内的旧目录属于原上下文快照，保留不动；不要全局替换历史文本。当前有效会话设置和目录索引已更新，恢复应按当前值验证，不按历史里是否出现旧字符串判定失败。
+- 首轮保留了历史 `session_meta` / `turn_context`。随后用户确认 Codex2 已恢复，实时也确认原 thread 已选中、实例 workspace 为 `family-proxy`；但实例内该 thread 仍为 `notLoaded` 且 CWD 是 `local-proxy`，不能把重新绑定等同于原生上下文已加载。原控制器最终是 `manual_review_required`：服务健康、修改文件无异常，但目标目录验收超时；启动后 Remote 又把会话列表中的旧 CWD 写入恢复记录。
 - Remote 运行时仍缓存旧恢复条目。新单次控制器会等本条回复结束，至少观察所有本机 bot 空闲 15 秒；新输入、轮次或队列活动标记变化会重置计时，停服前最后核对后立即停止。随后读取最新恢复文件，仅修改精确 Codex2 surface/用户条目的 `resumeThreadCWD` 与 `resumeWorkspaceKey`，再从原 plist 单次启动并观察；即使更正写入失败也恢复原服务，不重叠或盲目重复启动。其他条目、原 thread、Profile、模型权限、二进制、配置和加载环境均保留。独立改变目标、配置或等待超时则取消，不强制覆盖用户操作。独立只读复核和拥有的 fixture 故障注入均通过，不能替代真实恢复验收。
-- 私有当前验收入口：`~/.local/share/codex-remote/handoffs/2026-12-04-codex2-family-proxy-recovery/`。`native-repair-result.json` 的 `native_directory_aligned` 只证明原生修正，**尚不等于飞书恢复完成**；只有 `recovery-verification.json` 的 `phase=codex2_restored_verified` 才表示重启后原 thread、`family-proxy`、四个 bot、其他选择及配置/环境/历史前缀均通过验收。接续先读当前单次结果，不重跑历史控制器。
+- 09:42 的完整隔离副本验证定位到遗漏层：同一原 thread 的 `thread/list` 仍返回会话头中的 `local-proxy`，而 `thread/read` / `thread/resume` 与有效设置已是 `family-proxy`。仅把副本首行 `session_meta.payload.cwd` 和 `runtime_workspace_roots` 两处路径改为 `family-proxy` 后，三个接口全部一致；模型、effort、权限和首行以后的所有历史字节不变。前两次隔离失败是测试库准备时重复建表/插入，不能据此声称真实会话损坏。
+- 后续真实修正沿用原授权，仅改首行这两个目录值及精确 Remote 条目的两项恢复路径；保留完整修正前备份，不全局替换 `turn_context` 或正文，也不改产品代码或其他配置。单次控制器仍先等所有本机 bot 空闲、顺序停服，确认目标 rollout 没有打开句柄及源/备份/成品完整性后才替换首行，之后写恢复记录并启动原服务。启动后必须是精确新头且原历史字节作为前缀保留，允许后续合法追加；任何修正错误不得报验收成功。
+- 旧证据保留在 `~/.local/share/codex-remote/handoffs/2026-12-04-codex2-family-proxy-recovery/`；**新的当前验收入口**为同级 `2026-12-04-codex2-directory-metadata-alignment/`。新 `recovery-verification.json` 的 `phase=codex2_restored_verified` 才表示真实修正与重载验收通过，`waiting_for_global_idle` 只表示等待。接续先读当前单次结果，不重跑两个历史控制器；最终恢复后还需用户真实继续对话确认上下文使用。
+- 用户截图的另一个报错是本会话 `codex_apps` MCP 认证握手 `401/token_expired`；本机原始协议日志显示北京时间 09:25:32 失败、09:25:34 重试后 `ready`，无需据此要求手动重新登录。它与 Codex2 旧目录回写分开处理，本轮未改登录凭据。

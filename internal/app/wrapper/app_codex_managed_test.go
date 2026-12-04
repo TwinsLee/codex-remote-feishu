@@ -3,8 +3,10 @@ package wrapper
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"testing"
 	"time"
 
@@ -61,5 +63,29 @@ func TestManagedCodexRestartPreparationFailureKeepsCurrentChild(t *testing.T) {
 	next, err := app.restartChildSession(context.Background(), restartRequest{}, current, nil, nil, nil, nil, nil, nil, nil, 0, nil, nil, nil)
 	if err == nil || stopped || next != current {
 		t.Fatalf("failed update stopped current child: next=%p current=%p stopped=%v err=%v", next, current, stopped, err)
+	}
+}
+
+func TestManagedCodexDefaultSelectionDoesNotWaitForInstaller(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell fixture")
+	}
+	root := t.TempDir()
+	configured := filepath.Join(root, "codex")
+	if err := os.WriteFile(configured, []byte("#!/bin/sh\necho codex-cli 0.174.0\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	privateRoot := filepath.Join(root, "codex-runtime")
+	lock, err := relayruntime.AcquireLock(context.Background(), filepath.Join(privateRoot, "update.lock"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Release()
+	app := New(Config{Source: "headless", Managed: true, Lifetime: "daemon-owned", CodexRealBinary: configured, RuntimePaths: relayruntime.Paths{StateDir: root}})
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	got, err := app.selectCodexChildBinary(ctx, []string{"PATH=/usr/bin:/bin"}, nil)
+	if err != nil || got != configured {
+		t.Fatalf("ready binary blocked by installer: got=%q err=%v", got, err)
 	}
 }

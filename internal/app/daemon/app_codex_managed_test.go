@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
+	"time"
 
 	relayruntime "github.com/kxn/codex-remote-feishu/internal/runtime"
 )
@@ -55,4 +56,15 @@ func TestManagedCodexStartupWarmupPreservesConcurrentConfigChange(t *testing.T) 
 	if app.headlessRuntime.CodexRealBinary != "/user/new-choice" {
 		t.Fatal("warmup overwrote the user's changed configuration")
 	}
+}
+
+func TestManagedCodexWarmupAllowsFullInstallBudget(t *testing.T) {
+	app := &App{headlessRuntime: HeadlessRuntimeConfig{CodexRealBinary: "/original/codex", Paths: relayruntime.Paths{StateDir: t.TempDir()}}}
+	app.warmManagedCodex(context.Background(), false, func(ctx context.Context, _, _ string, _ []string) (string, error) {
+		deadline, ok := ctx.Deadline()
+		if !ok || time.Until(deadline) <= 3*time.Minute {
+			t.Fatal("warmup truncates npm's three-minute install budget")
+		}
+		return "/private/codex", nil
+	})
 }

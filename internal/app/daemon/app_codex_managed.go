@@ -22,7 +22,7 @@ func (a *App) warmManagedCodex(ctx context.Context, startup bool, ensure ensureM
 	if ensure == nil {
 		ensure = codexmanaged.EnsureWithEnv
 	}
-	updateCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	updateCtx, cancel := context.WithTimeout(ctx, 4*time.Minute)
 	defer cancel()
 	binary, err := ensure(updateCtx, cfg.CodexRealBinary, filepath.Join(cfg.Paths.StateDir, "codex-runtime"), cfg.BaseEnv)
 	if err != nil {

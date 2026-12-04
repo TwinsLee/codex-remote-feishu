@@ -66,6 +66,9 @@ func readBinaryVersionWithEnv(ctx context.Context, binary string, env []string) 
 	cmd.Env = append([]string{}, env...)
 	cmd.Stdout, cmd.Stderr = &output, io.Discard
 	if err := cmd.Run(); err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			err = ctxErr
+		}
 		return "", fmt.Errorf("read Codex binary version: %w", err)
 	}
 	fields := strings.Fields(output.String())
@@ -128,7 +131,11 @@ func installPrivateWithEnv(ctx context.Context, staging, target string, env []st
 	cmd.Dir = staging
 	// npm output can contain registry credentials; report exit status only.
 	cmd.Stdout, cmd.Stderr = io.Discard, io.Discard
-	return cmd.Run()
+	err = cmd.Run()
+	if err != nil && ctx.Err() != nil {
+		return ctx.Err()
+	}
+	return err
 }
 
 // Use the native executable so Windows does not need a .cmd shell launcher.

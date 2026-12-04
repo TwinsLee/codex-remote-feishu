@@ -2,7 +2,7 @@
 
 > Type: `general`
 > Updated: `2026-12-04`
-> Summary: 补充显式选回旧会话的官方 catch_up 建议、原生有界源核验与上下文失效边界。
+> Summary: 托管 Codex 安装由 daemon 持有，headless 启动只读选已发布版本；探测超时保留原安装。
 > 1. visible 但 contract mismatch 的 workspace/session 仍然可见，不会再被 `/list`、`/use`、workspace recency、target picker 直接吞掉；
 > 2. 这些 mismatch 候选不会再假装“可直接接管”；
 > 3. detached `/use`、headless exact-thread restore、workspace attach、startup resume、`/mode` backend switch、`/claudeprofile`、`/codexprofile`、`/opencodeprofile` 现在都会统一先判定 `attach visible compatible / reuse managed compatible / restart managed incompatible / fresh-start matching headless / reject`，而不是各自维护平行 continuation；
@@ -925,6 +925,8 @@ review mode 第一版当前不是新的 route state，而是挂在 surface 上�
    5. 失败或超时会先进入 daemon recovery notice gate，由同一套 `LastFailureCode` / `LastNoticeCode` / sticky failure / backoff 记账决定是否投递恢复失败 notice；normal/headless 后台自动恢复中，`start_timeout`、`workspace_busy`、`thread_busy`、`thread_not_found` 等仍可能随启动顺序或 catalog 刷新变化的失败只记录 backoff 并静默等待下一轮 evidence，不立即打断用户；确定性的 workspace/cwd 缺失、provider/profile/runtime 不可用才会投递一次恢复失败 notice。VS Code resume failure 仍保留首个 busy/not-found 可见提示。
 7. `PendingHeadless.AutoRestore=true` 时，手动 `/upgrade latest` 与允许 dev feed 的 flavor（源码 `dev` 与 release `alpha`）下的 `/upgrade dev` 检查结果 prompt 不再因为这条后台恢复占位被判成“当前窗口不空闲”；自动升级提示仍保持保守，不会优先挑这种 surface 弹卡。
 8. `Purpose=prompt_dispatch_restart` 的 attach 完成后不会重走 fresh workspace / exact-thread restore 的大路径；surface 只做最小 reattach，然后由统一 dispatch owner 继续原本那条 queued 或 auto-continue 发送，避免在“切推理强度”时把 queue/runtime 状态清空。
+
+9. 托管 Codex 的慢安装只由 daemon startup warmup / 15 分钟周期 updater 持有：预热总期限 4 分钟（含锁、探测、npm 安装及验证），npm 子期限仍为 3 分钟。wrapper 的 5 秒准备窗口只读验证配置程序和已发布的私有 release，不等安装锁、不查 registry、不安装或隔离目录。已有 `check.json` 确认更新版而尚未发布时，在记录的 15 分钟有效期内拒绝启动已知旧版；由现有启动失败/恢复 backoff 处理，后台 updater 独立继续，用户仍可 `/status`、`/detach`。没有有效或新鲜版本记录时允许验证过的本地程序离线启动，preview 显式选择保留原策略。版本探测超时/取消会返回真实 context 原因，不把未完成探测当作损坏证据移走既有 release；已运行的 child 不因定时更新被替换。
 
 ### 4.4 选择卡片不再是服务端持久 modal 状态
 

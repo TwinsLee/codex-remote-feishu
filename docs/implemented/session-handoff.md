@@ -2,7 +2,7 @@
 
 > Type: `implemented`
 > Updated: `2026-12-04`
-> Summary: Codex 源码迁至独立 projects/codex；Codex2 新实例启动被 0.174.0 托管安装失败阻断，原会话目录修正仍有效。
+> Summary: 修正托管安装与会话启动的期限归属；Codex2 原线程的隔离验证、原位恢复以 10.11 当前证据为准。
 
 ## 1. 接续时先读
 
@@ -346,3 +346,13 @@ maimai 的原始备份/完整部署报告仍在远端：
 - 用户随后反映 Codex2 一直无法恢复。实时核对原 thread `01a2369a-d16b-79a2-bc0a-ed2754469d12` 的原生索引、会话头 cwd/roots 仍全部为 `family-proxy`；该原会话在 10:44 仍完成交接回复。此次没有观察到旧路径回写。
 - 新错误是 `wrapper error: prepare private Codex child: install private Codex 0.174.0: signal: killed`。本机版本缓存 10:50:41 已发现 0.174.0，但 releases 仍只有 0.172.0/0.173.0；10:52:37 daemon 预热也报告安装失败。10:57:44 发起的 workspace 实例在 10:57:50 写出上述错误，直到 10:58:28 被 headless 45 秒门槛清理。源码中 wrapper 准备总期限为 5 秒，daemon 预热为 2 分钟，安装内部上限为 3 分钟；现有策略在已发现新版本但安装失败时拒绝启动旧版。已定位为升级安装阻断新实例，下载/安装为何未能及时完成仍需单独取证，不按错误字符串猜测网络根因。
 - 10:58:32 审计记录本用户在 Codex2 点击 `/detach`；此后 surface 与恢复记录清空符合该操作。不得把空选择误作历史丢失或擅自写回旧选择；原 thread 仍在。此次只调查，没有强制升级、修改自动更新策略、改配置、向 Codex2 发消息或重启服务，maimai 不动。后续处理应先明确完成托管运行时安装的维护范围，再由当前用户意图决定恢复哪个会话。
+
+### 10.11 0.174.0 安装与 Codex2 原线程恢复（2026-12-04，当前任务）
+
+- 用户明确授权修复 0.174.0 安装并恢复 Codex2 原 thread，保留上下文、现有配置，maimai 不动；这次授权 supersedes 10.10 所记 `/detach` 后只读调查边界。原生索引和头部仍是 `family-proxy`，此次不再次改历史路径。
+- Codex1 的现有 native child 持续使用 0.173.0，因此没有经过新安装；Codex2 新启动的 wrapper 将整个 `EnsureWithEnv` 限在 5 秒，daemon 的 2 分钟预热又短于 npm 的 3 分钟安装期限，父 context 会终止 npm。隔离 Node 24.22.1 / npm 11.19.1 直连官方 registry 的元数据获取实测 11.423 秒，原生 tgz 总长 138086783 字节。系统 PAC 已将 registry.npmjs.org 送至 7893→7891→DIRECT，但服务和 npm 用户配置没有代理环境，npm 不自动采用 PAC，实际直连；隔离下载验证后才可进一步归因。npm 一次调用 164.85 秒退出 0，但可选原生依赖下载失败，未产生 native binary，不能视为安装成功；另有 TLS 超时证据，不能仅据 `signal: killed` 把每次失败归于同一个网络原因。
+- 修正为 daemon 拥有长安装、验证、原子发布；wrapper 在原 5 秒内只读选现有已发布版本，不等待更新锁、不重新下载；已知更新版未准备好继续拒绝旧版。daemon 预热总预算 4 分钟，npm 子预算 3 分钟，安装/版本探测可识别 deadline/cancel，探测被中断时不移走原 release。没有改自动更新配置、持久化格式或 thread 内容。
+- 当前私有证据目录：`~/.local/share/codex-remote/handoffs/2026-12-04-codex0174-recovery/`。新维护程序必须先核实隔离 native exact-thread resume 和原历史保护，再等本机所有 bot 空闲，顺序操作目标服务；不能重跑历史目录中的单次控制器。`waiting_for_global_idle` 只表示等待，只有新结果中的验收成功 phase 才代表真实部署和恢复完成。
+
+- 后续用户明确要求两套 CLI 都升最新版：官方 registry 即时确认 stable=0.174.0，全局 `~/.npm-global` 从 0.172.0 升至 0.174.0；Remote 私有 runtime 0.174.0 在取得既有 updater 锁后发布，原 release 保留。二者原生程序 SHA-256 一致。仅安装子进程临时使用现有 PAC 指定的 7893 代理，隔离 npm 成功并生成可验证 native 用时 23.75 秒，全局复用该缓存安装用时 2.86 秒；没有写代理或 npm 配置。隔离 native 0.174.0 恢复原 thread 得到 62 turns、cwd=family-proxy、model=gpt-6.1-sol，原 rollout 完整散列未变；临时认证副本已删除。
+- 测试：新增用例先 RED 后 GREEN；codexmanaged 整包、managed wrapper/daemon 定向回归通过。全仓 go test 的其余 88 包通过，wrapper 八项 native HTTP fixture 被测试 sandbox 的 osascript 禁令拦住；按真实载体修正仅测试 profile 后七项通过，剩余取消用例的 ps 受 seatbelt 限制，单独在无凭据、环境清空的临时 HOME/XDG 下通过。不是生产代码失败，不解除真实目录写保护来重跑整仓。测试及 CLI 升级后四个保护文件散列、原 daemon PID/启动时间/指纹均未变。

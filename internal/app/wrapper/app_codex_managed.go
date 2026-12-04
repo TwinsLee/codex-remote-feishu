@@ -26,12 +26,12 @@ func (a *App) selectCodexChildBinary(ctx context.Context, env []string, ensure e
 	if strings.TrimSpace(a.config.RuntimePaths.StateDir) == "" {
 		return "", fmt.Errorf("daemon-owned Codex requires a private runtime state directory")
 	}
-	// The daemon warms updates before its pool starts and every fifteen minutes.
-	// Child startup must also fit the existing restart and headless watchdogs.
+	// The daemon owns slow installation before pool startup and on its update timer.
+	// Child startup only reads published releases within the existing watchdogs.
 	checkCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	if ensure == nil {
-		ensure = codexmanaged.EnsureWithEnv
+		ensure = codexmanaged.SelectWithEnv
 	}
 	binary, err := ensure(checkCtx, a.config.CodexRealBinary, filepath.Join(a.config.RuntimePaths.StateDir, "codex-runtime"), env)
 	if err != nil {

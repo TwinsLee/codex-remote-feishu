@@ -5,6 +5,7 @@ package codexmanaged
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -78,19 +79,11 @@ func ensure(ctx context.Context, configuredBinary, root string, ops operations) 
 	}
 	defer lock.Release()
 
-	configured, configuredErr := verifyCandidate(ctx, configuredBinary, ops)
-	if configuredErr != nil {
-		return "", fmt.Errorf("verify configured Codex before private update: %w", configuredErr)
-	}
-	best, err := newestPrivate(ctx, root, ops)
+	best, preview, err := bestInstalled(ctx, configuredBinary, root, ops)
 	if err != nil {
 		return "", err
 	}
-	if best.binary == "" || configured.version.newerThan(best.version) {
-		best = configured
-	}
-	// A configured preview is an explicit choice, not a request for the stable channel.
-	if configured.version.preview != "" {
+	if preview {
 		return best.binary, nil
 	}
 	latest, err := latestVersion(ctx, root, ops)
@@ -107,6 +100,9 @@ func ensure(ctx context.Context, configuredBinary, root string, ops operations) 
 	if best.binary != "" && !latest.newerThan(best.version) {
 		return best.binary, nil
 	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	release := filepath.Join(root, "releases", latest.text)
 	if _, err := os.Stat(release); err == nil {
 		// Preserve any in-use executable inode while removing a corrupt release
@@ -116,6 +112,9 @@ func ensure(ctx context.Context, configuredBinary, root string, ops operations) 
 			return "", err
 		}
 		if err := os.Remove(quarantine); err != nil {
+			return "", err
+		}
+		if err := ctx.Err(); err != nil {
 			return "", err
 		}
 		if err := os.Rename(release, quarantine); err != nil {
@@ -148,6 +147,9 @@ func ensure(ctx context.Context, configuredBinary, root string, ops operations) 
 	}
 	relative, err := filepath.Rel(staging, binary)
 	if err != nil {
+		return "", err
+	}
+	if err := ctx.Err(); err != nil {
 		return "", err
 	}
 	if err := os.Rename(staging, release); err != nil {
@@ -193,6 +195,12 @@ func newestPrivate(ctx context.Context, root string, ops operations) (candidate,
 			continue
 		}
 		verified, err := verifyCandidate(ctx, binary, ops)
+		if ctx.Err() != nil {
+			return candidate{}, ctx.Err()
+		}
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return candidate{}, err
+		}
 		if err == nil && verified.version.text == parsed.text {
 			return verified, nil
 		}
@@ -202,13 +210,9 @@ func newestPrivate(ctx context.Context, root string, ops operations) (candidate,
 
 func latestVersion(ctx context.Context, root string, ops operations) (version, error) {
 	cachePath := filepath.Join(root, "check.json")
-	var cached checkRecord
-	if raw, err := os.ReadFile(cachePath); err == nil && json.Unmarshal(raw, &cached) == nil {
-		age := ops.now().Sub(cached.CheckedAt)
-		if age >= 0 && age < checkInterval {
-			if parsed, err := parseVersion(cached.Latest); err == nil && parsed.preview == "" {
-				return parsed, nil
-			}
+	if cached, checkedAt, err := readConfirmedVersion(cachePath); err == nil && cached.text != "" {
+		if age := ops.now().Sub(checkedAt); age >= 0 && age < checkInterval {
+			return cached, nil
 		}
 	}
 	text, err := ops.lookup(ctx)

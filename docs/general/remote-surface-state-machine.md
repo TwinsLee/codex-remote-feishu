@@ -2,7 +2,7 @@
 
 > Type: `general`
 > Updated: `2026-12-04`
-> Summary: 托管 Codex 安装由 daemon 持有，headless 启动只读选已发布版本；探测超时保留原安装。
+> Summary: 托管 Codex 支持进程级显式候选路径；预热和子进程选择一致，验证失败不回退官方程序。
 > 1. visible 但 contract mismatch 的 workspace/session 仍然可见，不会再被 `/list`、`/use`、workspace recency、target picker 直接吞掉；
 > 2. 这些 mismatch 候选不会再假装“可直接接管”；
 > 3. detached `/use`、headless exact-thread restore、workspace attach、startup resume、`/mode` backend switch、`/claudeprofile`、`/codexprofile`、`/opencodeprofile` 现在都会统一先判定 `attach visible compatible / reuse managed compatible / restart managed incompatible / fresh-start matching headless / reject`，而不是各自维护平行 continuation；
@@ -927,6 +927,7 @@ review mode 第一版当前不是新的 route state，而是挂在 surface 上�
 8. `Purpose=prompt_dispatch_restart` 的 attach 完成后不会重走 fresh workspace / exact-thread restore 的大路径；surface 只做最小 reattach，然后由统一 dispatch owner 继续原本那条 queued 或 auto-continue 发送，避免在“切推理强度”时把 queue/runtime 状态清空。
 
 9. 托管 Codex 的慢安装只由 daemon startup warmup / 15 分钟周期 updater 持有：预热总期限 4 分钟（含锁、探测、npm 安装及验证），npm 子期限仍为 3 分钟。wrapper 的 5 秒准备窗口只读验证配置程序和已发布的私有 release，不等安装锁、不查 registry、不安装或隔离目录。已有 `check.json` 确认更新版而尚未发布时，在记录的 15 分钟有效期内拒绝启动已知旧版；由现有启动失败/恢复 backoff 处理，后台 updater 独立继续，用户仍可 `/status`、`/detach`。没有有效或新鲜版本记录时允许验证过的本地程序离线启动，preview 显式选择保留原策略。版本探测超时/取消会返回真实 context 原因，不把未完成探测当作损坏证据移走既有 release；已运行的 child 不因定时更新被替换。
+10. 显式候选仅由传入的进程环境 `CODEX_REMOTE_MANAGED_CODEX_BINARY` 启用，值必须是可验证 Codex 的绝对路径。daemon 预热与 daemon-owned managed headless wrapper 均先验证此候选，再返回该路径；不查询 registry、不等待 updater 锁、不扫描或修改私有 release 与版本记录，同版/更高版官方程序不会替换这个选择。空值、相对路径、不可执行、版本响应无效或探测超时/取消均返回明确错误，不静默回退官方程序。失败沿用原启动/恢复期限与 `/status`、`/detach` 出口，重启准备失败保留当前 child。变量缺席才恢复第 9 条的默认策略；传入同名变量多次时末项生效。它不是持久化配置或 per-bot 策略，不改变已运行 child、桌面端、VS Code 或 standalone 客户端的程序选择。
 
 ### 4.4 选择卡片不再是服务端持久 modal 状态
 
@@ -2003,6 +2004,8 @@ retained-offline overlay 额外规则：
 3. `/help` 这类静态目录卡、apply 终态、request prompt 终态，以及 bare `/upgrade` / `/debug` 的状态卡与 upgrade 重启后结果 notice 等仍然沿用 append-only 消息语义，不在这轮同步回包范围内；当前例外是 `/upgrade latest` 一旦进入 daemon owner-card 流，会在同一张升级卡上继续 patch 到 confirm/running/restarting。
 
 ## 8. 当前死状态审计结论
+
+2026-12-04 显式候选审计：只改变托管程序选择，不增加 route、queue、输入 gate 或恢复生命周期。候选无效/超时沿用已有失败与 backoff 出口；重启准备失败仍保留原 child，移除变量后新启动恢复默认选择。无新增必须等待无期限异步事件才能退出的状态。
 
 2026-12-04 catch_up 审计：补取不增加路由或输入 gate，准备失败、取消或无建议时仍可正常输入；托管恢复只消费显式确认的临时意图，沿用原恢复期限与 `/detach` 退出。选择卡、确认接管、用户身份缺失/变化、待发送正文、附件与 A→B→A 已补回归，未发现本次改动新增的无出口状态。
 

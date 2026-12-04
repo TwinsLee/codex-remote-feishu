@@ -2,7 +2,7 @@
 
 > Type: `implemented`
 > Updated: `2026-12-04`
-> Summary: 修正托管安装与会话启动的期限归属；Codex2 原线程的隔离验证、原位恢复以 10.11 当前证据为准。
+> Summary: 新增托管 Codex 显式候选开关的实现与隔离验证记录；未部署，当前服务和 maimai 保持原状。
 
 ## 1. 接续时先读
 
@@ -347,7 +347,7 @@ maimai 的原始备份/完整部署报告仍在远端：
 - 新错误是 `wrapper error: prepare private Codex child: install private Codex 0.174.0: signal: killed`。本机版本缓存 10:50:41 已发现 0.174.0，但 releases 仍只有 0.172.0/0.173.0；10:52:37 daemon 预热也报告安装失败。10:57:44 发起的 workspace 实例在 10:57:50 写出上述错误，直到 10:58:28 被 headless 45 秒门槛清理。源码中 wrapper 准备总期限为 5 秒，daemon 预热为 2 分钟，安装内部上限为 3 分钟；现有策略在已发现新版本但安装失败时拒绝启动旧版。已定位为升级安装阻断新实例，下载/安装为何未能及时完成仍需单独取证，不按错误字符串猜测网络根因。
 - 10:58:32 审计记录本用户在 Codex2 点击 `/detach`；此后 surface 与恢复记录清空符合该操作。不得把空选择误作历史丢失或擅自写回旧选择；原 thread 仍在。此次只调查，没有强制升级、修改自动更新策略、改配置、向 Codex2 发消息或重启服务，maimai 不动。后续处理应先明确完成托管运行时安装的维护范围，再由当前用户意图决定恢复哪个会话。
 
-### 10.11 0.174.0 安装与 Codex2 原线程恢复（2026-12-04，当前任务）
+### 10.11 0.174.0 安装与 Codex2 原线程恢复（2026-12-04）
 
 - 用户明确授权修复 0.174.0 安装并恢复 Codex2 原 thread，保留上下文、现有配置，maimai 不动；这次授权 supersedes 10.10 所记 `/detach` 后只读调查边界。原生索引和头部仍是 `family-proxy`，此次不再次改历史路径。
 - Codex1 的现有 native child 持续使用 0.173.0，因此没有经过新安装；Codex2 新启动的 wrapper 将整个 `EnsureWithEnv` 限在 5 秒，daemon 的 2 分钟预热又短于 npm 的 3 分钟安装期限，父 context 会终止 npm。隔离 Node 24.22.1 / npm 11.19.1 直连官方 registry 的元数据获取实测 11.423 秒，原生 tgz 总长 138086783 字节。系统 PAC 已将 registry.npmjs.org 送至 7893→7891→DIRECT，但服务和 npm 用户配置没有代理环境，npm 不自动采用 PAC，实际直连；隔离下载验证后才可进一步归因。npm 一次调用 164.85 秒退出 0，但可选原生依赖下载失败，未产生 native binary，不能视为安装成功；另有 TLS 超时证据，不能仅据 `signal: killed` 把每次失败归于同一个网络原因。
@@ -356,3 +356,14 @@ maimai 的原始备份/完整部署报告仍在远端：
 
 - 后续用户明确要求两套 CLI 都升最新版：官方 registry 即时确认 stable=0.174.0，全局 `~/.npm-global` 从 0.172.0 升至 0.174.0；Remote 私有 runtime 0.174.0 在取得既有 updater 锁后发布，原 release 保留。二者原生程序 SHA-256 一致。仅安装子进程临时使用现有 PAC 指定的 7893 代理，隔离 npm 成功并生成可验证 native 用时 23.75 秒，全局复用该缓存安装用时 2.86 秒；没有写代理或 npm 配置。隔离 native 0.174.0 恢复原 thread 得到 62 turns、cwd=family-proxy、model=gpt-6.1-sol，原 rollout 完整散列未变；临时认证副本已删除。
 - 测试：新增用例先 RED 后 GREEN；codexmanaged 整包、managed wrapper/daemon 定向回归通过。全仓 go test 的其余 88 包通过，wrapper 八项 native HTTP fixture 被测试 sandbox 的 osascript 禁令拦住；按真实载体修正仅测试 profile 后七项通过，剩余取消用例的 ps 受 seatbelt 限制，单独在无凭据、环境清空的临时 HOME/XDG 下通过。不是生产代码失败，不解除真实目录写保护来重跑整仓。测试及 CLI 升级后四个保护文件散列、原 daemon PID/启动时间/指纹均未变。
+
+### 10.12 补丁版显式选择（2026-12-04，源码与隔离验证，未部署）
+
+- 用户已批准增加显式候选开关并在隔离环境验证；本轮没有部署、修改现有配置、重启服务或操作 maimai。Codex 补丁仍基于官方 0.174.0；不把较大的 debug 候选视为 release 性能验收通过，也不声称已经解决公司网络的所有异常。
+- 已用真实官方/补丁程序复现旧行为：同版私有官方程序优先于配置路径；未来更高 stable 的模拟也会让选择切离补丁。外部补丁文件并未被覆盖，问题在于实际启动哪个程序。
+- 新开关为 `CODEX_REMOTE_MANAGED_CODEX_BINARY`，只从调用方传入的进程环境读取。显式绝对路径先经现有 5 秒版本探测与版本格式检查，daemon 预热和自有 managed headless wrapper 都选它，跳过 registry、安装锁和私有 release/cache。空值、相对路径、文件/版本无效、超时或取消都明确失败，不回退官方程序。没有这个变量时保留原自动稳定版策略。Windows 官方 npm shim 沿用现有验证后解析到 native 的规则。
+- 这是指定进程及其托管子进程的选择，不是每个 bot 的独立配置，也不是文件内容散列锁定。已经运行的子进程不会因此自动替换；VS Code、standalone 和官方桌面不适用该开关。移除变量后，新启动重新按默认策略选择。
+- 测试只能在独立 HOME/CODEX_HOME/XDG/config 的临时源码导出中运行，禁止读取真实凭据、写入运行目录及出站网络；复用构建缓存，不复制缓存。具体步骤见 [实现计划](../superpowers/plans/2026-12-04-managed-codex-override.md)，当前行为以 [远程状态机](../general/remote-surface-state-machine.md) 4.3 节的托管 Codex 条款为准。
+- 长期做法：整理复现、日志与最小补丁供官方评估；官方可能采用其他修法或需要时间。跟进官方新版本时先检查是否已修复，再决定删除、调整或重放补丁，重新编译并做相关回归后才考虑替换。当前开关用于维护期间明确选择自有程序，不承担自动移植补丁或部署职责。
+- 新用例先 RED 后 GREEN；codexmanaged 28 项通过，原有 loopback 代理测试因本轮禁网用 `-skip` 排除，真实 npm 安装测试按原环境门控跳过。daemon/wrapper 定向回归 17 项通过，含真实补丁程序预热、wrapper 握手和子进程重启；另 1 项真实官方/补丁并存、release 重命名、外置回退程序可执行及移除开关恢复官方选择的测试通过，共 46 项不同顶层用例。真实程序测试本轮未跳过，没有启动模型 turn。独立只读审查未发现阻塞问题；Windows 未实跑，真实服务部署/回滚与网络卡顿疗效仍未验收。
+- 私有证据保存在 `~/.local/share/codex-remote/handoffs/2026-12-04-codex0174-explicit-binary/`，不把运行日志、凭据或候选二进制提交到仓库。现有配置、凭据、已安装二进制与原 daemon 身份需在最终保护检查中保持不变；候选仍留在既有实验目录，临时源码和测试 HOME 用完即清理。

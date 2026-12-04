@@ -13,6 +13,10 @@ import (
 // SelectWithEnv verifies the configured binary and already-published releases.
 // Only the updater installs releases or refreshes the stable version record.
 func SelectWithEnv(ctx context.Context, configuredBinary, root string, env []string) (string, error) {
+	env = append([]string{}, env...)
+	if binary, explicit, err := explicitBinary(ctx, env); explicit {
+		return binary, err
+	}
 	if strings.TrimSpace(root) == "" {
 		return "", fmt.Errorf("private Codex install root is empty")
 	}
@@ -20,7 +24,6 @@ func SelectWithEnv(ctx context.Context, configuredBinary, root string, env []str
 	if err != nil {
 		return "", fmt.Errorf("resolve private Codex install root: %w", err)
 	}
-	env = append([]string{}, env...)
 	resolved, err := configuredCodexBinary(configuredBinary, env)
 	if err != nil {
 		return "", fmt.Errorf("resolve configured Codex: %w", err)

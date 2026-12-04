@@ -48,6 +48,9 @@ func Ensure(ctx context.Context, configuredBinary, root string) (string, error) 
 // registry proxy selection. It does not mutate the calling process environment.
 func EnsureWithEnv(ctx context.Context, configuredBinary, root string, env []string) (string, error) {
 	env = append([]string{}, env...)
+	if binary, explicit, err := explicitBinary(ctx, env); explicit {
+		return binary, err
+	}
 	resolved, err := configuredCodexBinary(configuredBinary, env)
 	if err != nil {
 		return "", fmt.Errorf("resolve configured Codex before private update: %w", err)

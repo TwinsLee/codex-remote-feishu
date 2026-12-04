@@ -27,12 +27,48 @@ func renderFinalCardMarkdown(text string) string {
 	var out strings.Builder
 	for _, segment := range segments {
 		if segment.Fenced {
-			out.WriteString(segment.Text)
+			out.WriteString(renderFinalCardFence(segment.Text))
 			continue
 		}
 		out.WriteString(renderFinalCardMarkdownInline(segment.Text))
 	}
 	return out.String()
+}
+
+func renderFinalCardFence(text string) string {
+	lines := strings.SplitAfter(text, "\n")
+	opening := strings.TrimLeft(lines[0], " \t")
+	indent := 0
+	for _, char := range lines[0][:len(lines[0])-len(opening)] {
+		if char == '\t' {
+			indent += 4 - indent%4
+		} else {
+			indent++
+		}
+	}
+	fenceChar, fenceCount, _ := markdown.FenceMarker(opening)
+	for i, line := range lines {
+		char, count, ok := markdown.FenceMarker(line)
+		if i == 0 || (ok && char == fenceChar && count >= fenceCount) {
+			lines[i] = strings.TrimLeft(line, " \t")
+			continue
+		}
+		// Remove only the outer indent; a tab can leave relative indentation.
+		offset, columns := 0, 0
+		for offset < len(line) && columns < indent && (line[offset] == ' ' || line[offset] == '\t') {
+			if line[offset] == '\t' {
+				columns += 4 - columns%4
+			} else {
+				columns++
+			}
+			offset++
+		}
+		lines[i] = line[offset:]
+		if columns > indent {
+			lines[i] = strings.Repeat(" ", columns-indent) + lines[i]
+		}
+	}
+	return strings.Join(lines, "")
 }
 
 func normalizeFinalCardSource(text string) string {

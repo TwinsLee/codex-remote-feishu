@@ -1,8 +1,8 @@
 # Feishu Card Content Context Guidelines
 
 > Type: `general`
-> Updated: `2026-12-03`
-> Summary: 明确助手过程回复使用独立的 IM Markdown post 合同，系统交互卡继续保持结构化和纯文本边界。
+> Updated: `2026-12-04`
+> Summary: 明确最终卡片的缩进代码围栏兼容规则，保留原始答复和代码内部相对缩进。
 
 ## 1. 文档定位
 
@@ -255,6 +255,14 @@ final reply 当前有专门的 markdown normalize 与 preview rewrite 链路。
 `final answer / final card` 仍然可以有专门 markdown 输入合同。
 
 除此之外，system card 默认不要新增“接受 markdown 字符串输入”的通用入口。
+
+最终卡片的展示渲染还必须适配飞书的代码围栏语法：
+
+- 列表中的缩进代码围栏需在卡片输出中移到行首；仅增加空行不能解决整块内容丢失。
+- 只移除开围栏对应的外层缩进，保留代码内部的相对缩进、空行和尾部空格；顶格代码块保持原样。
+- 该转换只用于卡片展示正文；`FinalSourceBody()` 和源文规范化仍保留原始围栏及缩进，不把飞书格式要求回传给上游。
+
+这属于 final reply adapter 的传输格式职责。飞书的行首约束见[富文本组件代码块语法](https://open.feishu.cn/document/feishu-cards/feishu-card-cardkit/components/markdown?lang=zh-CN)。回归需同时检查可见卡片正文和保留的源文，并覆盖代码自身的缩进。
 
 ### 7.4 Markdown 混杂时的默认处理
 

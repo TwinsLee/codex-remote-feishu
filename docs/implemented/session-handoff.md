@@ -2,7 +2,7 @@
 
 > Type: `implemented`
 > Updated: `2026-12-04`
-> Summary: Codex2 已重新绑定原会话；旧目录回写源头已在隔离副本定位，原会话头与恢复记录等待空闲对齐验收。
+> Summary: Codex2 原会话的运行、列表、会话头与恢复目录已对齐 family-proxy，真实空闲重载验收通过，maimai 未动。
 
 ## 1. 接续时先读
 
@@ -324,7 +324,7 @@ maimai 的原始备份/完整部署报告仍在远端：
 - 私有单次记录：`~/.local/share/codex-remote/handoffs/2026-12-04-local-catch-up-deploy-6_gcyuk9/`，含 `baseline.json`、`candidate.json`、`controller-gates.json`、`controller.log` 和 `verification.json`。实际于北京时间 01:39 切换到 `feat/feishu-fast-status@40417daa`，新 PID 快照 `43450`，二进制 SHA-256 `26225927bd548d5f3fe0372c1c521ff17f8f8709f34233fdcb3b9495e6c8d839`；9500/9501 health 和四个 gateway 正常，本会话恢复，但 Codex2 原选择未恢复，**完整部署验收未通过**。控制器因新 daemon 正忙没有回滚，最终记录 `not_deployed_or_manual_check_required` / `new daemon is busy; rollback deferred`；这个名称不能反推程序未切换。该控制器已结束，不重跑。
 - maimai 本轮没有连接、部署或配置变更；真实飞书“选回旧会话出现建议”的用户交互验收仍待本机切换后进行。
 
-### 10.9 Codex2 原会话目录修正：已重新绑定，旧目录回写待收口
+### 10.9 Codex2 原会话目录修正：真实重载及目录一致性验收通过
 
 用户明确授权把 Codex2 原 thread `01a2369a-d16b-79a2-bc0a-ed2754469d12` 的会话目录与恢复记录对齐到 `family-proxy`，保留原会话和上下文，不改其他配置，maimai 不动。
 
@@ -337,3 +337,4 @@ maimai 的原始备份/完整部署报告仍在远端：
 - 后续真实修正沿用原授权，仅改首行这两个目录值及精确 Remote 条目的两项恢复路径；保留完整修正前备份，不全局替换 `turn_context` 或正文，也不改产品代码或其他配置。单次控制器仍先等所有本机 bot 空闲、顺序停服，确认目标 rollout 没有打开句柄及源/备份/成品完整性后才替换首行，之后写恢复记录并启动原服务。启动后必须是精确新头且原历史字节作为前缀保留，允许后续合法追加；任何修正错误不得报验收成功。
 - 旧证据保留在 `~/.local/share/codex-remote/handoffs/2026-12-04-codex2-family-proxy-recovery/`；**新的当前验收入口**为同级 `2026-12-04-codex2-directory-metadata-alignment/`。新 `recovery-verification.json` 的 `phase=codex2_restored_verified` 才表示真实修正与重载验收通过，`waiting_for_global_idle` 只表示等待。接续先读当前单次结果，不重跑两个历史控制器；最终恢复后还需用户真实继续对话确认上下文使用。
 - 用户截图的另一个报错是本会话 `codex_apps` MCP 认证握手 `401/token_expired`；本机原始协议日志显示北京时间 09:25:32 失败、09:25:34 重试后 `ready`，无需据此要求手动重新登录。它与 Codex2 旧目录回写分开处理，本轮未改登录凭据。
+- 最终实际于北京时间 **09:50:39** 完成，新 daemon PID 快照 `23697`；新目录的单次结果为 `codex2_restored_verified`、`patch_error=null`。用户随后确认全部会话恢复。再次只读核对：原 thread ID、实例 workspace、会话列表 CWD、首行 cwd/roots、原生目录索引及持久恢复两项路径均为 `family-proxy`；首行后的原历史字节完整，四个 gateway 均连接，其他原绑定、受保护配置和加载环境未变。原会话当前 `notLoaded` 是未发起新 turn 的状态，不以状态核对冒充已发送正文的上下文验收；不注入测试消息，也不再重启。最终复核存 `final-live-verification.json`。所有等待/恢复控制器均为一次性任务，后续不要重跑；maimai 本轮未连接或改动。

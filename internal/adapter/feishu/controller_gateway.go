@@ -46,7 +46,7 @@ func (c *MultiGatewayController) Start(ctx context.Context, handler ActionHandle
 
 func (c *MultiGatewayController) Apply(ctx context.Context, operations []Operation) error {
 	grouped := map[string][]int{}
-	groupWorkers := map[string]*gatewayWorker{}
+	groupTargets := map[string]gatewayTargetResolution{}
 
 	for i, operation := range operations {
 		resolution := c.resolveGatewayTarget(eventcontract.TargetRef{
@@ -59,17 +59,25 @@ func (c *MultiGatewayController) Apply(ctx context.Context, operations []Operati
 			return resolution.errorf("gateway apply failed")
 		}
 		grouped[resolution.GatewayID] = append(grouped[resolution.GatewayID], i)
-		groupWorkers[resolution.GatewayID] = resolution.Worker
+		groupTargets[resolution.GatewayID] = resolution
 	}
 
 	for gatewayID, indexes := range grouped {
-		worker := groupWorkers[gatewayID]
+		target := groupTargets[gatewayID]
 		group := make([]Operation, 0, len(indexes))
+		messageDelivery := false
 		for _, index := range indexes {
 			group = append(group, operations[index])
+			switch operations[index].Kind {
+			case OperationSendText, OperationSendCard, OperationUpdateCard, OperationSendImage:
+				messageDelivery = true
+			}
 		}
-		if err := worker.runtime.Apply(ctx, group); err != nil {
-			c.updateWorkerError(gatewayID, err)
+		err := target.Runtime.Apply(ctx, group)
+		if err != nil || messageDelivery {
+			c.recordDeliveryResult(target, err)
+		}
+		if err != nil {
 			return err
 		}
 		for i, index := range indexes {
@@ -97,9 +105,9 @@ func (c *MultiGatewayController) SendIMFile(ctx context.Context, req IMFileSendR
 	req.GatewayID = resolution.GatewayID
 	result.GatewayID = resolution.GatewayID
 
-	result, err := resolution.Worker.runtime.SendIMFile(ctx, req)
+	result, err := resolution.Runtime.SendIMFile(ctx, req)
+	c.recordDeliveryResult(resolution, err)
 	if err != nil {
-		c.updateWorkerError(resolution.GatewayID, err)
 		return result, err
 	}
 	if result.GatewayID == "" {
@@ -126,9 +134,9 @@ func (c *MultiGatewayController) SendIMImage(ctx context.Context, req IMImageSen
 	req.GatewayID = resolution.GatewayID
 	result.GatewayID = resolution.GatewayID
 
-	result, err := resolution.Worker.runtime.SendIMImage(ctx, req)
+	result, err := resolution.Runtime.SendIMImage(ctx, req)
+	c.recordDeliveryResult(resolution, err)
 	if err != nil {
-		c.updateWorkerError(resolution.GatewayID, err)
 		return result, err
 	}
 	if result.GatewayID == "" {
@@ -155,9 +163,9 @@ func (c *MultiGatewayController) SendIMVideo(ctx context.Context, req IMVideoSen
 	req.GatewayID = resolution.GatewayID
 	result.GatewayID = resolution.GatewayID
 
-	result, err := resolution.Worker.runtime.SendIMVideo(ctx, req)
+	result, err := resolution.Runtime.SendIMVideo(ctx, req)
+	c.recordDeliveryResult(resolution, err)
 	if err != nil {
-		c.updateWorkerError(resolution.GatewayID, err)
 		return result, err
 	}
 	if result.GatewayID == "" {
@@ -177,9 +185,9 @@ func (c *MultiGatewayController) ReadChatInfo(ctx context.Context, req ChatInfoR
 		return ChatInfo{}, resolution.errorf("read chat info failed")
 	}
 	req.GatewayID = resolution.GatewayID
-	info, err := resolution.Worker.runtime.ReadChatInfo(ctx, req)
+	info, err := resolution.Runtime.ReadChatInfo(ctx, req)
 	if err != nil {
-		c.updateWorkerError(resolution.GatewayID, err)
+		c.recordDeliveryResult(resolution, err)
 		return ChatInfo{}, err
 	}
 	return info, nil
@@ -203,9 +211,9 @@ func (c *MultiGatewayController) ReadDriveFileComments(ctx context.Context, req 
 	req.GatewayID = resolution.GatewayID
 	result.GatewayID = resolution.GatewayID
 
-	result, err := resolution.Worker.runtime.ReadDriveFileComments(ctx, req)
+	result, err := resolution.Runtime.ReadDriveFileComments(ctx, req)
 	if err != nil {
-		c.updateWorkerError(resolution.GatewayID, err)
+		c.recordDeliveryResult(resolution, err)
 		return result, err
 	}
 	if result.GatewayID == "" {
@@ -254,6 +262,11 @@ func (c *MultiGatewayController) ensureWorkerRunningLocked(gatewayID string) err
 	worker.status.Disabled = false
 	worker.status.State = GatewayStateConnecting
 	worker.status.LastError = ""
+	worker.transportState = GatewayStateConnecting
+	worker.transportError = ""
+	worker.deliveryError = ""
+	worker.deliverySequence = 0
+	worker.deliveryResultSequence = 0
 
 	workerCtx, cancel := context.WithCancel(c.startCtx)
 	worker.cancel = cancel
@@ -281,27 +294,39 @@ func (c *MultiGatewayController) applyStateHook(gatewayID string, generation uin
 	if worker == nil || worker.generation != generation {
 		return
 	}
-	worker.status.State = state
-	worker.status.Disabled = state == GatewayStateDisabled
+	worker.transportState = state
 	if state == GatewayStateConnected {
 		worker.status.LastConnectedAt = time.Now().UTC()
-		worker.status.LastError = ""
-		return
+		worker.transportError = ""
+	} else if err != nil {
+		worker.transportError = err.Error()
 	}
-	if err != nil {
-		worker.status.LastError = err.Error()
-	}
+	projectGatewayHealth(worker)
 }
 
-func (c *MultiGatewayController) updateWorkerError(gatewayID string, err error) {
+func (c *MultiGatewayController) recordDeliveryResult(target gatewayTargetResolution, err error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	worker := c.workers[gatewayID]
-	if worker == nil {
+	worker := c.workers[target.GatewayID]
+	if worker == nil || worker != target.Worker || worker.generation != target.Generation || target.DeliverySequence <= worker.deliveryResultSequence {
 		return
 	}
-	worker.status.LastError = err.Error()
-	if worker.status.State == GatewayStateConnected {
+	worker.deliveryResultSequence = target.DeliverySequence
+	worker.deliveryError = ""
+	if err != nil {
+		worker.deliveryError = err.Error()
+	}
+	projectGatewayHealth(worker)
+}
+
+func projectGatewayHealth(worker *gatewayWorker) {
+	worker.status.State = worker.transportState
+	worker.status.Disabled = worker.transportState == GatewayStateDisabled
+	worker.status.LastError = worker.transportError
+	if worker.status.LastError == "" {
+		worker.status.LastError = worker.deliveryError
+	}
+	if worker.transportState == GatewayStateConnected && worker.deliveryError != "" {
 		worker.status.State = GatewayStateDegraded
 	}
 }
@@ -338,6 +363,7 @@ func (c *MultiGatewayController) retireWorkerLocked(worker *gatewayWorker) *gate
 	}
 	if worker.config.Enabled {
 		worker.status.State = GatewayStateStopped
+		worker.transportState = GatewayStateStopped
 	}
 	return gate
 }

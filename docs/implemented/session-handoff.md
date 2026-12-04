@@ -2,7 +2,7 @@
 
 > Type: `implemented`
 > Updated: `2026-12-04`
-> Summary: 补充最终卡片缩进代码围栏的兼容修复与回归边界；源码变更不自动部署。
+> Summary: 补充飞书后续投递成功恢复网关健康及 PATCH 诊断日志的实现边界；不新增 2200 重试。
 
 ## 1. 接续时先读
 
@@ -374,3 +374,10 @@ maimai 的原始备份/完整部署报告仍在远端：
 - 转换局限于 `renderFinalCardMarkdown`，源文规范化及 `FinalSourceBody()` 保留原始内容。代码不改 Codex 协议、回调、路由、消息生命周期或服务配置；规范见[卡片内容语境](../general/feishu-card-content-context-guidelines.md)第 7.3 节。
 - 回归覆盖列表路径、Python 相对缩进、tabs、短行/空行、较长围栏、未闭合围栏，以及顶格开围栏配缩进闭围栏；同时检查保留的源文与实际卡片 JSON。新增失败用例先 RED 后 GREEN，既有最终回复、分卡和卡片序列化的定向测试通过。
 - 源码修复不自动更新运行服务；实际部署及部署后的真实卡片验收另行授权，不把隔离回归当作线上已生效。
+
+### 10.14 飞书投递健康恢复与 PATCH 诊断
+
+- controller 将 WebSocket 传输状态/错误与出站错误分开保存。当前代次后续消息发送或卡片更新成功清除出站错误，传输也正常时恢复 `connected`；成功读取、reaction/delete 或空操作不作为消息送达的证明。连接验证只更新校验时间，停止中的 worker 不会被成功结果改回在线。
+- 出站调用保留解析时的 runtime、worker、generation 和序号；旧代次或较早调用的晚到结果不能覆盖当前健康状态。`LastConnectedAt` 仍只代表真实 WebSocket 连接事件。此变更不重放失败卡片、不重跑命令，不改变会话绑定、队列与卡片 owner/freshness；规范见[远程面状态机](../general/remote-surface-state-machine.md)第 2.4 节及[卡片 UI 状态机](../general/feishu-card-ui-state-machine.md)第 6 节。
+- PATCH 日志增加调用关联 ID、精确开始时间、SDK 调用尝试序号、耗时、HTTP 状态、业务码、平台 RequestID/LogID 与结果类别；无响应字段明确未知，不输出凭据、正文或错误响应原文。平台请求头与日志头分别读取，尝试数不等于 SDK 内部 HTTP 次数。
+- 新状态回归先 RED 后 GREEN，覆盖失败后成功、真实传输故障、连接事件、并发先后、旧 generation、空操作、连接验证及停止窗口；另用真实 SDK 和随机本地 HTTP/WS 服务验证 `2200 → 成功` 的状态恢复及诊断字段。`2200` 不增加自动重试，既有限流策略与 MCP 通知投影不变。

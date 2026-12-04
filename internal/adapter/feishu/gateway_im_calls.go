@@ -6,12 +6,19 @@ import (
 	"encoding/base64"
 	"fmt"
 	"log"
+	"os"
+	"strconv"
 	"strings"
+	"sync/atomic"
+	"time"
 
 	"github.com/kxn/codex-remote-feishu/internal/xutil"
 	lark "github.com/larksuite/oapi-sdk-go/v3"
+	larkcore "github.com/larksuite/oapi-sdk-go/v3/core"
 	larkim "github.com/larksuite/oapi-sdk-go/v3/service/im/v1"
 )
+
+var patchMessageCallSequence atomic.Uint64
 
 func (g *LiveGateway) uploadOperationImage(ctx context.Context, operation Operation) (string, error) {
 	path := strings.TrimSpace(operation.ImagePath)
@@ -209,6 +216,7 @@ func (g *LiveGateway) replyMessage(ctx context.Context, messageID, msgType, cont
 }
 
 func (g *LiveGateway) patchMessage(ctx context.Context, messageID, content string) (*larkim.PatchMessageResp, error) {
+	callID, attempt := patchMessageCallSequence.Add(1), 0
 	return DoSDK(ctx, g.broker, CallSpec{
 		GatewayID: g.config.GatewayID,
 		API:       "im.v1.message.patch",
@@ -219,8 +227,29 @@ func (g *LiveGateway) patchMessage(ctx context.Context, messageID, content strin
 		},
 		Retry:      RetrySafe,
 		Permission: PermissionCooldownOnly,
-	}, func(callCtx context.Context, client *lark.Client) (*larkim.PatchMessageResp, error) {
-		resp, err := client.Im.V1.Message.Patch(callCtx, larkim.NewPatchMessageReqBuilder().
+	}, func(callCtx context.Context, client *lark.Client) (resp *larkim.PatchMessageResp, err error) {
+		attempt++
+		started := time.Now()
+		defer func() {
+			httpStatus, code, requestID, logID, result := "unknown", "unknown", "", "", "transport_error"
+			if resp != nil {
+				code = strconv.Itoa(resp.Code)
+				if resp.ApiResp != nil {
+					httpStatus = strconv.Itoa(resp.StatusCode)
+					requestID, logID = resp.Header.Get(larkcore.HttpHeaderKeyRequestId), resp.Header.Get(larkcore.HttpHeaderKeyLogId)
+				}
+				if logID == "" && resp.Err != nil {
+					logID = resp.Err.LogID
+				}
+				if err == nil {
+					result = "ok"
+				} else if resp.Code != 0 {
+					result = "api_error"
+				}
+			}
+			log.Printf("feishu patch call: call_id=patch-%d-%d gateway=%q api=im.v1.message.patch message_id=%q sdk_call_attempt=%d started_at=%s elapsed_ms=%d http_status=%s api_code=%s request_id=%q log_id=%q result=%s", os.Getpid(), callID, g.config.GatewayID, messageID, attempt, started.UTC().Format(time.RFC3339Nano), time.Since(started).Milliseconds(), httpStatus, code, requestID, logID, result)
+		}()
+		resp, err = client.Im.V1.Message.Patch(callCtx, larkim.NewPatchMessageReqBuilder().
 			MessageId(messageID).
 			Body(larkim.NewPatchMessageReqBodyBuilder().
 				Content(content).

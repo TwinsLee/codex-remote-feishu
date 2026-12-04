@@ -24,10 +24,13 @@ const (
 )
 
 type gatewayTargetResolution struct {
-	Target    eventcontract.TargetRef
-	GatewayID string
-	Worker    *gatewayWorker
-	Outcome   gatewayTargetOutcome
+	Target           eventcontract.TargetRef
+	GatewayID        string
+	Worker           *gatewayWorker
+	Runtime          gatewayRuntime
+	Generation       uint64
+	DeliverySequence uint64
+	Outcome          gatewayTargetOutcome
 }
 
 func (r gatewayTargetResolution) ok() bool {
@@ -94,15 +97,21 @@ func (c *MultiGatewayController) resolveGatewayTarget(target eventcontract.Targe
 		return result
 	}
 
-	c.mu.RLock()
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	worker := c.workers[gatewayID]
-	c.mu.RUnlock()
 	if !gatewayTargetRequirementSatisfied(worker, requirement) {
 		result.Outcome = gatewayTargetOutcomeForFailurePolicy(target.FailurePolicy, gatewayTargetGatewayNotRunning)
 		return result
 	}
 
 	result.Worker = worker
+	result.Runtime = worker.runtime
+	result.Generation = worker.generation
+	if requirement == gatewayTargetRequireRuntime {
+		worker.deliverySequence++
+		result.DeliverySequence = worker.deliverySequence
+	}
 	result.Outcome = gatewayTargetResolved
 	return result
 }

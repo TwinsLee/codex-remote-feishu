@@ -91,7 +91,6 @@ func (c *MultiGatewayController) Verify(ctx context.Context, cfg GatewayAppConfi
 		c.mu.Lock()
 		if worker := c.workers[cfg.GatewayID]; worker != nil {
 			worker.status.LastVerifiedAt = time.Now().UTC()
-			worker.status.LastError = ""
 		}
 		c.mu.Unlock()
 	}

@@ -2,7 +2,7 @@
 
 > Type: `general`
 > Updated: `2026-12-04`
-> Summary: 托管 Codex 支持进程级显式候选路径；预热和子进程选择一致，验证失败不回退官方程序。
+> Summary: 区分飞书传输与出站投递健康；当前代次的后续消息投递成功恢复状态，旧结果不能覆盖新状态。
 > 1. visible 但 contract mismatch 的 workspace/session 仍然可见，不会再被 `/list`、`/use`、workspace recency、target picker 直接吞掉；
 > 2. 这些 mismatch 候选不会再假装“可直接接管”；
 > 3. detached `/use`、headless exact-thread restore、workspace attach、startup resume、`/mode` backend switch、`/claudeprofile`、`/codexprofile`、`/opencodeprofile` 现在都会统一先判定 `attach visible compatible / reuse managed compatible / restart managed incompatible / fresh-start matching headless / reject`，而不是各自维护平行 continuation；
@@ -184,6 +184,9 @@ Feishu 群聊 surface 之上现在还有一层 room context coordination record�
 3. WebSocket 写入最长十秒，获取长连接地址的 HTTP 请求最长三十秒；更短的调用方 deadline 继续优先。这些是内部 I/O 边界，不新增用户配置或改变服务器下发的重连间隔。
 4. 标准日志保留 `feishu ws state`、`heartbeat failed/timeout`、`received` 与 `ack` 记录；接收日志在入分发队列前记录，分片帧可能只有 frame/trace 标识，ACK 使用拼装后的 event/message 标识。只输出标识、ACK 状态、耗时及错误类别/数值码，不输出消息正文、验证 token、凭据、对端错误原文或完整连接 URL。连接恢复后清除当前状态错误不再抹去历史故障证据。
 5. 本地探测恢复不改变飞书平台已经排定的事件重试时间，不主动拉取历史消息、补发或重放用户命令。是否真正投递仍应关联平台事件记录、本地 `received`、`ack` 及后续 surface action，而不是只看 `connected`。
+6. controller 分别保存传输状态/错误与最近的出站错误，再投影既有 `GatewayStatus`；传输错误优先，传输 `connected` 但出站失败时投影 `degraded`。当前 runtime 后续消息发送或卡片更新成功会清除出站错误，只有传输也已连接才恢复 `connected`；不会更新 `LastConnectedAt`，也不会掩盖真正的断线、鉴权失败或停止状态。成功的读取、reaction/delete 批次或空操作不作为消息重新送达的证明。
+7. 调用绑定解析时的 worker、generation、runtime 与递增序号；结果只能更新同一 worker/generation，较早调用的晚到结果不覆盖已经完成的较新结果。worker 退休时同步传输 `stopped`，callback 排空窗口内的结果也不能将其恢复为在线；独立的凭据/连接验证只更新时间，不清运行错误。这个内存内的健康状态恢复不重放失败卡片或用户任务，不改变 thread、queue、claim、卡片 owner 或回调 freshness。
+8. PATCH 日志只记录进程内调用关联 ID、gateway/message/API、SDK 调用尝试序号、耗时、HTTP 状态、业务码和平台请求/日志 ID；无响应字段标记未知，不记录凭据、消息正文或错误响应原文。SDK 调用尝试数不等于其内部 HTTP 次数；原有限流重试保留，业务码 `2200` 不新增重试。
 
 ## 3. 当前状态机的五层结构与运行时 overlay
 

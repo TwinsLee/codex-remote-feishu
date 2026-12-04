@@ -2,7 +2,7 @@
 
 > Type: `general`
 > Updated: `2026-12-04`
-> Summary: 补充旧会话 catch_up 复用原建议卡、源轮次绑定和同源展示去重边界。
+> Summary: 补充消息投递成功后的网关健康恢复边界；不重放失败卡片，也不改变历史通知与回调生命周期。
 
 ## 1. 文档定位
 
@@ -771,6 +771,8 @@ MCP request 卡片当前新增的可视语义：
   - 若整轮没有正文，turn 完成时当前实现会直接停止更新并清理内存态，不再额外补一张最终过程卡
 
 ## 6. 当前 freshness / old-card 语义
+
+网关健康状态与历史通知卡分开：`gateway_apply_failed` 记录当次投递失败；当前 runtime 后续消息投递成功时可以清除出站错误，但不能以此宣称原失败卡片已重发，或自动修改历史告警。真实传输故障仍保留，旧 generation / 较早调用的晚到结果不能覆盖当前健康状态。此恢复不改变 append/replace、owner、callback payload 或 lifecycle/freshness；MCP 启动失败后恢复通知的展示策略也未在此修改。具体投影见[远程面状态机](./remote-surface-state-machine.md)第 2.4 节。
 
 ### 6.1 daemon 侧判定
 

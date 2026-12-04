@@ -69,13 +69,18 @@ type gatewayRuntime interface {
 }
 
 type gatewayWorker struct {
-	config     GatewayAppConfig
-	status     GatewayStatus
-	runtime    gatewayRuntime
-	previewer  gatewayPreviewRuntime
-	cancel     context.CancelFunc
-	actionGate *gatewayActionGate
-	generation uint64
+	config                 GatewayAppConfig
+	status                 GatewayStatus
+	runtime                gatewayRuntime
+	previewer              gatewayPreviewRuntime
+	cancel                 context.CancelFunc
+	actionGate             *gatewayActionGate
+	generation             uint64
+	transportState         GatewayState
+	transportError         string
+	deliveryError          string
+	deliverySequence       uint64
+	deliveryResultSequence uint64
 }
 
 type MultiGatewayController struct {

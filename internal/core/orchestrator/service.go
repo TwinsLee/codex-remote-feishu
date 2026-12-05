@@ -569,7 +569,8 @@ func (s *Service) ApplyAgentEvent(instanceID string, event agentproto.Event) (re
 	if canceled := s.predictionEventPrelude(instanceID, event); len(canceled) != 0 {
 		defer func() { result = append(canceled, result...) }()
 	}
-	preface := s.flushPendingTurnTextIfTurnContinues(instanceID, event)
+	preface := s.finishModelReconnectProgress(instanceID, event)
+	preface = append(preface, s.flushPendingTurnTextIfTurnContinues(instanceID, event)...)
 	s.observeRemoteTurnActivity(instanceID, event)
 
 	switch event.Kind {
@@ -868,7 +869,12 @@ func (s *Service) ApplyAgentEvent(instanceID string, event agentproto.Event) (re
 			finalRenderTurnSummary,
 		)
 		events = append(events, reviewEvents...)
-		events = append(events, s.finalizeExecCommandProgressForTurn(instanceID, event.ThreadID, event.TurnID, event.Status, finalText)...)
+		finalProgress := s.finalizeExecCommandProgressForTurn(instanceID, event.ThreadID, event.TurnID, event.Status, finalText)
+		if len(finalProgress) != 0 {
+			events = append(events, finalProgress...)
+		} else {
+			events = append(preface, events...)
+		}
 		s.clearTurnPlanSnapshots(instanceID, event.ThreadID, event.TurnID)
 		s.clearMCPToolCallProgress(instanceID, event.ThreadID, event.TurnID)
 		compactEvents := s.completeCompactTurn(instanceID, event)

@@ -36,7 +36,8 @@ func (s *Service) terminateExecCommandProgressForTurn(instanceID, threadID, turn
 }
 
 func (s *Service) flushAndSealExecCommandProgressForTurn(instanceID, threadID, turnID string) []eventcontract.Event {
-	events := s.flushExecCommandProgressReasoning(instanceID, threadID, turnID)
+	events := s.closeModelReconnectProgress(instanceID, threadID, turnID, "此前的重连进度已记录")
+	events = append(events, s.flushExecCommandProgressReasoning(instanceID, threadID, turnID)...)
 	s.terminateExecCommandProgressForTurn(instanceID, threadID, turnID)
 	if surface := s.turnSurface(instanceID, threadID, turnID); surface != nil {
 		clearSurfaceReasoningProgress(surface, instanceID, threadID, turnID)

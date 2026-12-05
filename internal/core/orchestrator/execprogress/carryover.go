@@ -98,7 +98,7 @@ func carryoverEligibleEntry(entry state.ExecCommandProgressEntryRecord) bool {
 		return false
 	}
 	switch strings.TrimSpace(entry.Kind) {
-	case "command_execution", "context_compaction", "delegated_task", "dynamic_tool_call", "file_change", "mcp_tool_call", "reasoning_summary", "web_search":
+	case "command_execution", "context_compaction", "delegated_task", "dynamic_tool_call", "file_change", "mcp_tool_call", "model_reconnect", "reasoning_summary", "web_search":
 		return true
 	default:
 		return false

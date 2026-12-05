@@ -1,8 +1,8 @@
 # Feishu 卡片 UI 状态机
 
 > Type: `general`
-> Updated: `2026-12-04`
-> Summary: 补充消息投递成功后的网关健康恢复边界；不重放失败卡片，也不改变历史通知与回调生命周期。
+> Updated: `2026-12-05`
+> Summary: Codex 模型重连通知复用共享过程卡，同一行更新并在模型输出或 turn 结束时落定。
 
 ## 1. 文档定位
 
@@ -704,7 +704,7 @@ MCP request 卡片当前新增的可视语义：
 - `/cron`、`/upgrade`、`/debug` 的 stamped 菜单入口与 stamped page callback，当前都会直接把下一张 page 或结果卡同位替回当前卡，不再先外跳 append 一张独立状态/输入卡。
 - “命令已提交”锚点卡当前只剩少量命令继续使用（主要是 `/use`、`/useall`）；这批锚点卡会在短延时后尝试 best-effort 自动撤回，撤回失败时仅静默降级，不影响主流程。
 - 这条路径不会改变产品动作 owner；参数卡 apply、VS Code 菜单 handoff 与迁移卡收口都不复用“命令已提交”锚点，而是由产品 handler 直接返回可 replace / patch 的结果卡。
-- 共享过程卡（当前承载 `exec_command` / `web_search` / `mcp_tool_call` / `dynamic_tool_call` / `file_change` / `context_compaction` / `reasoning_summary`）不走 callback replace，也不属于旧卡 freshness 判定面：
+- 共享过程卡（当前承载 `exec_command` / `web_search` / `mcp_tool_call` / `dynamic_tool_call` / `file_change` / `context_compaction` / `reasoning_summary` / `model_reconnect`）不走 callback replace，也不属于旧卡 freshness 判定面：
   - 第一次当前固定顶层 append，不继承当前 turn 的 `SourceMessageID`
   - 若同一 turn 内继续收到新的可见过程项，则优先对当前 active progress segment card 做 `message.patch`；当前会把 `exec_command`、`web_search`、`mcp_tool_call`、`dynamic_tool_call`、`file_change`、`context_compaction` 与 `reasoning_summary` 累积到同一条共享“工作中”时间线里
   - assistant 正文在首个非空 `agent_message delta` 到达时就形成逻辑边界：文本仍可继续按 pending text 策略缓冲，但 orchestrator 会立即 flush dirty reasoning 并 seal 当前 active progress；后续过程项不得再进入文本之前的旧卡，必须重新开新段
@@ -741,6 +741,8 @@ MCP request 卡片当前新增的可视语义：
   - `dynamic_tool_call` 会按 `tool + 参数` 的形式进入同一张卡；仅当前末尾连续出现同名 tool 时复用同一行并按首次出现顺序追加参数（例如 `fetch:first` -> `fetch:first second`）；失败态会在该组全部结束后落定
   - `file_change` 现在会以“修改 + 文件路径 + 绿色/红色 `+/-` 行数统计”的形式进入同一张卡；quiet 保持静默，normal 就会显示这一层文件行，verbose 则会在该文件行下面继续内联一个 diff fenced code block。这里仍是过程观察，不承担 final summary / authoritative diff 的最终审阅语义
   - `context_compaction` 不再单独 append 一张 notice 卡；attached surface 命中 normal / verbose 时，会以 `整理：上下文已整理。` 单行并入共享过程卡
+  - `model_reconnect` 仅消费 Codex 明确声明会重试的 `Reconnecting` 通知：当前活动 remote turn 的 normal / verbose / chatty 显示“模型连接：正在重连模型”及原生尝试进度，quiet 静默。多次尝试复用同一行和既有 active segment，完全相同的通知不重复更新；不展示连接失败的详细地址，不新增错误卡或 callback。该 turn 的模型输出到达后改成“已收到模型输出”，turn 结束时改成“本轮已结束”，不留下仍在重连的活动行；工具 stdout 不作为连接恢复证据。
+    - 仍活动的重连行会跨 segment 接续，并由新卡回执更新序号，后续尝试与收尾不回写旧段。正文刷新、计划和最终摘要封存卡片前先发收尾更新；其他内容边界则将它改为历史重连记录，不推断模型恢复，也不把旧状态带进下一任务。
   - 对没有用户可展示文本或图片结果的 `dynamic_tool_call`，当前实现保持静默，不再额外发“空结果”notice
   - 可见性当前分两层：`file_change` / `mcp_tool_call` / `context_compaction` 在 normal / verbose / chatty 可见，quiet 静默；`exec_command` / `web_search` / `dynamic_tool_call` 与 exploration 在 verbose / chatty 可见；reasoning 按上述四档独立投影。normal 继续保留 plan、final reply，以及会影响当前状态的共享过程项
   - 一旦首个非空 assistant 正文 delta 到达，orchestrator 就终结旧进度卡生命周期；文本即使尚未 flush 成可见块，后续工具也不会再 patch 文本之前的旧卡

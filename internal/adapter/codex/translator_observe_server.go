@@ -465,7 +465,7 @@ func (t *Translator) ObserveServer(raw []byte) (result Result, err error) {
 			)
 			// Turn-bound runtime errors are attached to the terminal turn event so
 			// Feishu receives one precise failure card instead of duplicate alerts.
-			return Result{}, nil
+			return t.observeReconnectProgress(message, *problem), nil
 		}
 		t.Debugf("observe server error without turn: code=%s message=%s", problem.Code, problem.Message)
 		return Result{Events: []agentproto.Event{agentproto.NewSystemErrorEvent(*problem)}}, nil

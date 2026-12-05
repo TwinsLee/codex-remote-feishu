@@ -292,8 +292,8 @@ func TestObserveServerCodexProblemAttachesToInterruptedTurn(t *testing.T) {
 	if err != nil {
 		t.Fatalf("observe codex problem event: %v", err)
 	}
-	if len(problem.Events) != 0 {
-		t.Fatalf("expected turn-bound codex problem to wait for terminal turn event, got %#v", problem.Events)
+	if len(problem.Events) != 1 || problem.Events[0].Kind != agentproto.EventProtocolNotice {
+		t.Fatalf("expected reconnect progress without a terminal error event, got %#v", problem.Events)
 	}
 
 	completed, err := tr.ObserveServer([]byte(`{"method":"turn/completed","params":{"threadId":"thread-1","turn":{"id":"turn-remote","status":"interrupted","error":null}}}`))

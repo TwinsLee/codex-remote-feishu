@@ -1,8 +1,8 @@
 # Remote Surface 核心状态机
 
 > Type: `general`
-> Updated: `2026-12-04`
-> Summary: 区分飞书传输与出站投递健康；当前代次的后续消息投递成功恢复状态，旧结果不能覆盖新状态。
+> Updated: `2026-12-05`
+> Summary: 明确 Codex 模型重连仅更新当前 turn 的共享进度，不改变执行、重试和队列状态。
 > 1. visible 但 contract mismatch 的 workspace/session 仍然可见，不会再被 `/list`、`/use`、workspace recency、target picker 直接吞掉；
 > 2. 这些 mismatch 候选不会再假装“可直接接管”；
 > 3. detached `/use`、headless exact-thread restore、workspace attach、startup resume、`/mode` backend switch、`/claudeprofile`、`/codexprofile`、`/opencodeprofile` 现在都会统一先判定 `attach visible compatible / reuse managed compatible / restart managed incompatible / fresh-start matching headless / reject`，而不是各自维护平行 continuation；
@@ -451,6 +451,12 @@ thread 自身现在还有一层**authoritative runtime status overlay**，来源
 7. `E6 Abandoning` 是 detach 的取消门，不是可恢复的 detached 状态：headless/VS Code 的自动恢复入口必须跳过 `Abandoning=true` 的 surface；detach-like action 的 durable resume target 清理必须先于任何可能释放 app mutex 的事件派发。
 8. Feishu room active reservations 不是新的 surface 执行态，而是 room context coordination overlay；当前 surface 自己的 `E2/E3` 不会被自己的 reservation 重复阻挡，但同 room 其它 surface 的普通 queued dispatch、AutoContinue scheduled dispatch、AutoWhip scheduled dispatch、review start/apply 和 headless replay 会在真正创建新 turn 前检查预算，并收到 `room_workspace_active` notice；其中自动 tick 路径会复用 active notice cooldown，避免每轮 tick 都追加同一条提示。
 9. reservation 的释放收口到各自 owner 的终止路径：queue item 的 turn completed/failed、pre-start detach abort、system/recovery fail、finalizeDetachedSurface 释放 queue-owned reservation；review session、pending headless/replay、Claude restart failure/timeout/disconnect 分别释放自己的 reservation；destructive room workspace reset 会额外清掉 room-level reservations。transport degraded 若仍保留真实 queue/remote ownership，保留对应 queue reservation，不提前放行同 room 新 turn。
+
+Codex 模型连接重试属于 `E3 Running` 的展示信息，不新增执行态：原生带 thread/turn 的 `error` 仅在 `willRetry=true` 且消息以 `Reconnecting` 开头时额外转成 `protocol.notice(Method=error, Kind=model_reconnect)`。原终态错误仍按原逻辑缓存，重连通知不视为任务输出，不触发命令、自动继续或队列迁移。
+
+进度投影要求精确命中仍活动的 instance/thread/turn remote binding；内部 helper 和旧 turn 不回退到当前选择或 pending 新 turn。normal/verbose/chatty 更新共享过程卡中的同一行，重复通知不重复投影，quiet 保持静默。收到该 turn 的模型文本/reasoning 输出后，进度行改为“已收到模型输出”；只有工具输出不会推断模型连接恢复。turn 结束时行改为“本轮已结束”，随后沿用既有过程卡收尾路径；最终成功仍清掉历史临时错误，失败/中断仍附原诊断。
+
+共享过程卡分段时，仍在重连的行沿用现有 running-entry 接续规则。模型输出、计划或终态的收尾更新先于正文刷新；若其他可见正文、请求或独立通知先形成内容边界，则先将该行转为历史重连记录再封存卡片，不据此宣称连接已恢复。后续原生重连通知仍只更新当时的活动过程段。
 
 ### 3.4 审阅态 overlay
 

@@ -54,7 +54,7 @@ jobs:
 
   release:
     needs: plan
-    if: ${{ needs.plan.outputs.should_release == 'true' }}
+    if: ${{ needs.plan.outputs.should_release == 'true' && !github.event.repository.fork }}
     uses: ./.github/workflows/release.yml
     permissions:
       contents: write

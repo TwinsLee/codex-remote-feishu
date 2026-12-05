@@ -206,7 +206,7 @@ jobs:
       - quality-linux
       - go-platform
       - release-artifacts
-    if: ${{ github.event_name == 'push' }}
+    if: ${{ github.event_name == 'push' && !github.event.repository.fork }}
     permissions:
       contents: write
     uses: ./.github/workflows/dev-release.yml

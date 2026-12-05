@@ -1,12 +1,12 @@
 # Release Roadmap Workflow
 
 > Type: `general`
-> Updated: `2026-04-27`
-> Summary: 定义 `master` 单主干、短命 `release/*` 封版分支、固定 `dev-latest` 滚动 prerelease，以及 milestone / release tracker / 显式 production 版本号驱动的发版闸门。
+> Updated: `2026-12-06`
+> Summary: 区分官方仓的自动发布与 fork 的手动发布，说明 tracker 和开发构建的发布入口。
 
 ## 1. 当前基线
 
-当前仓库的发布基线先明确为：
+在 fork 中，推送受支持的分支会运行 CI，关闭 release tracker 会运行就绪检查。发布由维护者手动触发：开发版在 GitHub Actions 中运行 [Dev Release](../../.github/workflows/dev-release.yml)，正式版运行 [Release](../../.github/workflows/release.yml)。以下自动发布流程适用于官方仓。
 
 - 日常开发长期只保留 `master` 这一个主干。
 - `release/x.y` 只在正式版封版窗口短期存在，用于 beta/RC 验证和 release blocker 修复；正式版发完后尽快删除。
@@ -49,7 +49,7 @@
 - tracker issue 的 milestone 必须与其“版本号”字段完全一致
 - 需要从 release branch 发版时，在 tracker issue 的“发布分支”字段填写目标分支，例如 `release/1.5`
 - 若“发布分支”留空，则自动发版回退到仓库默认分支
-- tracker issue 关闭时，会按其中记录的版本号触发自动发版
+- 官方仓关闭 tracker 且就绪检查通过后，按记录的版本号自动发布
 
 ### 3.3 Release Labels
 
@@ -112,9 +112,9 @@ readiness 通过的条件是：
 
 ### 5.3 触发正式发版
 
-当 readiness 通过后，直接关闭 tracker issue。
+在 fork 中，手动运行 Release 时填写目标 ref、轨道和相应版本号。在官方仓，readiness 通过后关闭 tracker issue。
 
-关闭动作会：
+官方仓关闭 tracker 后会：
 
 1. 再做一次 readiness 校验
 2. 从 tracker issue 中读取版本号、发布轨道和发布分支
@@ -142,7 +142,7 @@ readiness 通过的条件是：
 
 客户端会读取固定的 `dev-latest.json` manifest，再解析当前平台的公开 release asset 并完成升级；目标机器不需要 `gh login`。
 
-当前实现里，这条 `dev-latest` 更新链路直接挂在受支持 push 分支（`master` / `main` / `release/**`）的 CI 成功收尾上：
+fork 手动运行 Dev Release 时选择要发布的 ref。官方仓在受支持分支（`master` / `main` / `release/**`）上推送后，按以下步骤更新 `dev-latest`：
 
 - 只有当前一次 CI 的全部 job 都通过，才会进入 dev feed 更新
 - dev feed 更新会复用同一次 CI 已打好的发布产物并覆盖 `dev-latest` 资产
@@ -164,7 +164,7 @@ readiness 通过的条件是：
 
 ## 7. 失败处理
 
-如果关闭 tracker issue 后自动发版失败，优先看三类问题：
+官方仓关闭 tracker 后自动发版失败时，检查以下项目：
 
 - tracker issue 的版本号、轨道、milestone 不一致
 - tracker issue 指定的发布分支不存在，或者填错了分支名

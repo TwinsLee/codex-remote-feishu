@@ -1,8 +1,8 @@
 # 安装与部署设计
 
 > Type: `general`
-> Updated: `2026-08-11`
-> Summary: 修正 upgrade helper 当前来源：安装文档只保留升级事务边界，完整时序以本地自升级流程文档为准。
+> Updated: `2026-12-06`
+> Summary: 说明官方仓和 fork 分别如何发布可供升级的开发构建。
 
 ## 1. 范围
 
@@ -292,7 +292,7 @@ codex-remote packaged-install [flags]
 - `production|beta|alpha` 仍然只表示 GitHub semver release track。
 - `/upgrade dev` 是单独的“滚动开发构建源”命令，不属于 `track` 子空间。
 - `dev-latest` 由固定 GitHub prerelease + `dev-latest.json` manifest 提供，客户端按 manifest 解析当前平台资产并做 checksum 校验。
-- 当前 `dev-latest` workflow 产出的 binary 使用 `dev` flavor；它和源码仓库直接构建出的默认能力边界保持一致，但产物来源仍是受支持 push 分支成功构建后的公开测试构建。
+- `dev-latest` workflow 使用 `dev` flavor 构建并发布开发版，能力边界与源码仓库直接构建的默认版本一致。
 
 `/upgrade track`、帮助文案和卡片入口都会读取这套策略。`/upgrade dev` 则始终是显式命令入口，不跟随 track 按钮一起大面积曝光。
 
@@ -587,7 +587,7 @@ release 包内不再附带：
 
 滚动开发构建另外走独立的 `Dev Release` workflow：
 
-- 触发条件是 `master` 的 CI 全部 job 成功后直接进入发布步骤，或手动指定 ref
+- 在 fork 中手动运行 Dev Release 并指定 ref。官方仓也可由受支持分支的 push CI 触发，具体条件见[发布流程](./release-roadmap-workflow.md)。
 - 固定更新同一条 `dev-latest` prerelease
 - 不重复跑正式 release 那套 smoke / 发布校验
 - 只覆盖 asset / manifest，不再持续新增一串 `alpha.N`

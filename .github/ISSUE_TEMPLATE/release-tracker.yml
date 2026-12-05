@@ -1,5 +1,5 @@
 name: Release Tracker
-description: 版本里程碑、发版检查项和自动发版闸门
+description: 版本里程碑和发布前检查项
 title: "[Release] "
 labels:
   - release:tracker
@@ -16,13 +16,13 @@ body:
         2. 把要进入该版本的 issue 都挂到同一个 Milestone。
         3. 对允许延期但不阻塞发版的 issue 加 `release:stretch`。
 
-        当本 issue 被关闭时，仓库会按这里填写的版本号去触发对应 release workflow。
+        关闭 tracker 后会执行发布条件检查。官方仓通过检查后自动发布；fork 如需发布，请在 Actions 中手动运行 Release。
 
   - type: input
     id: version
     attributes:
       label: 版本号
-      description: 自动发版会直接使用这个版本号；Milestone 标题也必须与它完全一致
+      description: 填写计划发布的版本号，Milestone 标题须与它完全一致。
       placeholder: v0.14.0
     validations:
       required: true
@@ -76,10 +76,10 @@ body:
     id: release_checks
     attributes:
       label: 发布前检查
-      description: 全部勾完后再关闭本 issue；关闭动作会触发自动发版
+      description: 全部勾完后再关闭本 issue。
       options:
         - label: 同 Milestone 下未标记 `release:stretch` 的 issue 都已关闭
-        - label: `go test ./...` 已通过
+        - label: '`go test ./...` 已通过'
         - label: 安装 / 升级 / 关键路径验证已完成
         - label: Release notes、目标版本号和发布轨道已确认
 

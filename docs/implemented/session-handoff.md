@@ -1,24 +1,18 @@
-# 本机与 maimai 运维及开发交接
+# 本机与 maimai 运维及开发交接（2026-12-02 至 12-04 快照）
 
 > Type: `implemented`
-> Updated: `2026-12-04`
-> Summary: 补充飞书后续投递成功恢复网关健康及 PATCH 诊断日志的实现边界；不新增 2200 重试。
+> Updated: `2026-12-06`
+> Summary: 保存迁移前两机部署及验收的历史快照，分支、版本和操作说明均对应记录日期。
 
-## 1. 接续时先读
+## 1. 记录范围
 
-这是交接入口，不是升级指令。**先读第 10 节的当前接续状态**；第 9 节记录已完成的 maimai 部署，第 8 节记录展示修正，第 2—7 节主要保留 2026-12-02 的历史快照。不要因为重开会话重启或重新部署。
+本文记录 2026-12-02 至 12-04 的部署和接续过程。下文的分支名、构建标识、操作授权和“当前”均对应各节记录时点。恢复工作时请读取最新私有交接，并用 Git 和运行状态核对当前事实。
 
-1. 进入 `~/projects/codex-remote-feishu`，读本文件与该工作树的 `AGENTS.md`。
-2. 执行 `git status --short`、`bash scripts/dev/worktree-facts.sh`；版本和 PID 都是快照，需要时只读复核。
-3. 按第 10 节区分运行程序、源码 HEAD、PR 和历史验收；未获新任务，只读确认接续，不额外升级、调整网络、同步上游或切换业务会话。
-
-当前唯一源码目录是 `~/projects/codex-remote-feishu`，已恢复为普通 Git 工作树。本地仅保留 `master`（跟踪 `upstream/master`）和 `feat/feishu-fast-status`（跟踪同名 origin 分支）；日常开发使用后者。原 `-fast`、`-v2.1.3` 工作树及两个失效临时 worktree 记录已清理。12 月 3 日已获后续授权，将 maimai 对齐本机展示修正版本，两机运行状态以第 9 节为准。各自配置、运行数据和独立诊断服务分别保留；分支不按机器划分。
-
-下表为 12 月 2 日的历史基线，当前部署见第 9 节。
+第 8 节记录本机展示修正，第 9 节记录 maimai 部署，第 10 节记录 12 月 4 日的源码、部署和验收进展。下表为 12 月 2 日的基线。
 
 | 对象 | 已核对的值 |
 | --- | --- |
-| 当前源码分支 | `feat/feishu-fast-status` |
+| 当时的源码分支 | `feat/feishu-fast-status` |
 | 部署源码提交 | `d9b8d096a348b67a4b25c286ecb5a0ef7a95b4fe` |
 | 已推送位置 | `origin/feat/feishu-fast-status`，用户 fork `TwinsLee/codex-remote-feishu` |
 | 二进制构建身份 | `fix/prediction-pac-proxy@d9b8d096`，版本标签仍为 `dev` |
@@ -242,11 +236,11 @@ maimai 的原始备份/完整部署报告仍在远端：
 
 运行版不是“官方最新 master”。交接编辑前源码 HEAD 是 `61309b5283768f1af66d1103d38f5be8695ee2a1`，已推送 origin；其中 `e06478244c40bf95a92a41c2074d9f564a002c3c` 仅增加测试隔离修复，之后是交接文档。新的交接提交同样不需要构建、复制程序或重启。实际 HEAD 以 `git log -1` 为准。
 
-### 10.2 Git、目录与上游状态
+### 10.2 Git、目录与上游状态（12 月 4 日）
 
-- 唯一源码目录仍是 `~/projects/codex-remote-feishu`，只有一个 worktree；本地分支只有 `master` 和 `feat/feishu-fast-status`，按主线/开发划分，不按机器划分。
-- `origin` 是用户 fork `TwinsLee/codex-remote-feishu`，`upstream` 是官方 `kxn/codex-remote-feishu`。开发分支跟踪同名 origin 分支。提交和推送使用既有开发分支，不新建长期分支或工作树。
-- 开始交接时唯一脏文件是 `AGENTS.md` 的六行本地改动，即已获用户同意的三条目录/临时文件规则；这是 **LOCAL-ONLY**，不得混进交接提交或官方 PR。其原始补丁另存在本轮私有归档，收尾须逐字恢复。
+- 唯一源码目录仍是 `~/projects/codex-remote-feishu`，只有一个 worktree；当时的本地分支为 `master` 和 `feat/feishu-fast-status`，按主线/开发划分，不按机器划分。
+- `origin` 是用户 fork `TwinsLee/codex-remote-feishu`，`upstream` 是官方 `kxn/codex-remote-feishu`。当时的开发分支跟踪同名 origin 分支，本轮提交和推送均使用该分支。
+- 开始交接时唯一脏文件是 `AGENTS.md` 的六行本地改动，即已获用户同意的三条目录/临时文件规则；这是 **LOCAL-ONLY**，不得混进交接提交或官方 PR。当时为收尾恢复保存了原始补丁。
 - 已复核旧目录 `~/projects/feishu-live-check-20261120` 不存在，项目名前缀下只剩唯一源码目录；整理前的 Git bundle 本轮再次 `git bundle verify` 通过。未合入历史代码、必要记录和备份仍在第 7.2 节归档，不要解包成新的常驻源码目录。
 - 本轮刷新到 `upstream/master=6578f952ca08e8b9272a03e4ee6fa0e9986a7703`；最新 release 仍为 `v2.1.3`（`7ef88f6f`）。**只读取/更新了远端引用，没有合入或部署上游。**
 - 三个新 PR 的创建基线是 `3961b23e1503566e1f92e5a88d75199c18950a37`；此后上游新增四个提交，涉及多机 edge node、team/free group 路由、配置及生命周期，共 116 文件变化。未来对齐必须重新审查，不能沿用此前基线验收直接覆盖本机或 maimai。
@@ -300,7 +294,7 @@ maimai 的原始备份/完整部署报告仍在远端：
 
 公共交接只保留本文件一份；私有日志、配置备份、抓包和原始 JSON 不提交 Git。既有归档分别见第 7.2、8、9 节及 `~/.local/share/codex-remote/handoffs/2026-12-03-upstream-prs/`；本轮 `2026-12-04-session-handoff/README.md` 索引最新只读快照、归档可用性和最终提交状态。旧归档中的“当前”只代表其任务时间，不覆盖本节。
 
-新会话先读 `AGENTS.md` 和本节，核对工作树与现有两机运行身份后简短确认；没有待自动执行的部署、PR 操作或源码修复。所有新调查仍按具体新指令推进，不把本待办清单视为批量实施授权。
+当日交接只授权读取规则、核对工作树和两机运行身份；当时没有待自动执行的部署、PR 操作或源码修复。
 
 ### 10.7 旧会话下一句建议 catch_up：源码实现，未部署
 
@@ -310,7 +304,7 @@ maimai 的原始备份/完整部署报告仍在远端：
 - 无可靠源、缺少本次操作者、待发送正文/附件/队列/问题、active Goal 或上下文变化时跳过；结果按原用户与 command 绑定，A→B→A 不复活旧结果。同源结果在内存复用，已展示补取卡去重；采用只打开原编辑表单，显式发送才执行。自动重连、`/status`、新会话不创建补取意图。
 - 协议、wrapper 与 orchestrator 新回归先 RED 后 GREEN；完整隔离测试 88 包通过，wrapper 唯一失败为原生 HTTP helper 取消测试执行 setuid `/bin/ps` 被沙箱拒绝，未移除保护或改无关测试。独立复核通过，两份状态机 canonical doc 已同步。
 - 测试使用临时 HOME/XDG/Codex/Claude/config/state、低优先级与限并发；系统保护真实配置/状态/服务目录并拒绝连接既有业务端口，提交时仍清除 hook 继承的 Git 本地环境。运行资产前后比对与发布记录见私有 `2026-12-04-prediction-catch-up/`。
-- 代码只提交/推送既有 `feat/feishu-fast-status`，实际 HEAD 以 Git 为准；本机与 maimai 的 `ef8169fc` 运行版不因本次源码提交改变。本次无构建安装、配置写入、服务重启、上游同步或新 PR，未进行真实飞书功能验收。
+- 当时的源码发布在 `feat/feishu-fast-status`；本机与 maimai 的 `ef8169fc` 运行版不因本次源码提交改变。本次无构建安装、配置写入、服务重启、上游同步或新 PR，未进行真实飞书功能验收。
 - 用户所说 Codex2 已确认是本机另一飞书 bot（display name `codex2`，内部 gateway `codex-hwbuster`），其卡顿修复在另一项目进行；不要与 maimai 同名 bot 混淆。本次未接管该调查、未写其工作目录，附件、新会话建议及其他暂缓项不在范围内。
 
 ### 10.8 本机 catch_up 部署：程序已切换，Codex2 恢复验收失败

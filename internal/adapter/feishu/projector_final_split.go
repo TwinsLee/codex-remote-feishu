@@ -15,13 +15,65 @@ type finalReplyChunk struct {
 	elements     []map[string]any
 }
 
+// Quote classification belongs to the complete reply. Carry source positions
+// through splitting so a continuation does not reinterpret a deep list quote
+// as standalone indented code.
+type finalReplyUnit struct {
+	source string
+	quotes map[int]int
+}
+
+func (unit finalReplyUnit) slice(start, end int) finalReplyUnit {
+	part := finalReplyUnit{source: unit.source[start:end]}
+	for offset, indent := range unit.quotes {
+		if offset >= start && offset+indent <= end {
+			if part.quotes == nil {
+				part.quotes = make(map[int]int)
+			}
+			part.quotes[offset-start] = indent
+		}
+	}
+	return part
+}
+
+func (unit finalReplyUnit) append(other finalReplyUnit) finalReplyUnit {
+	combined := finalReplyUnit{source: unit.source + other.source}
+	if len(unit.quotes)+len(other.quotes) > 0 {
+		combined.quotes = make(map[int]int, len(unit.quotes)+len(other.quotes))
+		for offset, indent := range unit.quotes {
+			combined.quotes[offset] = indent
+		}
+		for offset, indent := range other.quotes {
+			combined.quotes[len(unit.source)+offset] = indent
+		}
+	}
+	return combined
+}
+
+func splitFinalReplyUnit(unit finalReplyUnit, parts []string) []finalReplyUnit {
+	units := make([]finalReplyUnit, 0, len(parts))
+	offset := 0
+	for _, part := range parts {
+		// Synthetic fence delimiters only occur in standalone fenced units,
+		// which have no quote prefixes to carry.
+		piece := finalReplyUnit{source: part}
+		if len(unit.quotes) > 0 {
+			piece = unit.slice(offset, offset+len(part))
+		}
+		units = append(units, piece)
+		offset += len(part)
+	}
+	return units
+}
+
 func splitFinalReplyBodies(rawBody, primaryTitle, primarySubtitle string, primaryElements []map[string]any) []finalReplyChunk {
 	rawBody = normalizeFinalCardSource(rawBody)
-	primary := newFinalReplyChunk(primaryTitle, primarySubtitle, rawBody, primaryElements)
+	unit := finalReplyUnit{source: rawBody, quotes: finalCardQuoteIndents(rawBody)}
+	primary := newFinalReplyChunkFromUnit(primaryTitle, primarySubtitle, unit, primaryElements)
 	if finalReplyChunkFits(primary) {
 		return []finalReplyChunk{primary}
 	}
-	remaining := []string{rawBody}
+	remaining := []finalReplyUnit{unit}
 	chunks := make([]finalReplyChunk, 0, 4)
 	first := true
 	for len(remaining) > 0 {
@@ -34,10 +86,10 @@ func splitFinalReplyBodies(rawBody, primaryTitle, primarySubtitle string, primar
 			elements = nil
 		}
 		sourceBody, rest := consumeFinalReplyChunk(remaining, title, subtitle, elements)
-		if sourceBody == "" {
+		if sourceBody.source == "" {
 			break
 		}
-		chunks = append(chunks, newFinalReplyChunk(title, subtitle, sourceBody, elements))
+		chunks = append(chunks, newFinalReplyChunkFromUnit(title, subtitle, sourceBody, elements))
 		remaining = rest
 		first = false
 	}
@@ -48,50 +100,59 @@ func splitFinalReplyBodies(rawBody, primaryTitle, primarySubtitle string, primar
 }
 
 func newFinalReplyChunk(title, subtitle, rawBody string, elements []map[string]any) finalReplyChunk {
+	unit := finalReplyUnit{source: rawBody, quotes: finalCardQuoteIndents(rawBody)}
+	return newFinalReplyChunkFromUnit(title, subtitle, unit, elements)
+}
+
+func newFinalReplyChunkFromUnit(title, subtitle string, unit finalReplyUnit, elements []map[string]any) finalReplyChunk {
 	return finalReplyChunk{
 		title:        strings.TrimSpace(title),
 		subtitle:     strings.TrimSpace(subtitle),
-		sourceBody:   rawBody,
-		renderedBody: renderFinalCardMarkdown(rawBody),
+		sourceBody:   unit.source,
+		renderedBody: renderFinalCardMarkdownWithQuotes(unit.source, unit.quotes),
 		elements:     elements,
 	}
 }
 
-func consumeFinalReplyChunk(units []string, title, subtitle string, elements []map[string]any) (string, []string) {
-	queue := append([]string(nil), units...)
+func consumeFinalReplyChunk(units []finalReplyUnit, title, subtitle string, elements []map[string]any) (finalReplyUnit, []finalReplyUnit) {
+	queue := append([]finalReplyUnit(nil), units...)
 	for len(queue) > 0 {
 		chunk, rest, ok := packFinalReplyUnits(queue, title, subtitle, elements)
 		if ok {
 			return chunk, rest
 		}
-		exploded := explodeFinalReplyUnit(queue[0])
-		if len(exploded) == 1 && exploded[0] == queue[0] {
-			prefix, suffix := splitFinalReplyUnitRunes(queue[0])
-			if prefix == "" {
-				return "", nil
-			}
-			queue = append([]string{prefix, suffix}, queue[1:]...)
+		if fenced := explodeFencedFinalReplyUnit(queue[0]); len(fenced) > 1 {
+			queue = append(fenced, queue[1:]...)
 			continue
 		}
-		queue = append(exploded, queue[1:]...)
+		exploded := explodeFinalReplyUnit(queue[0].source)
+		if len(exploded) == 1 && exploded[0] == queue[0].source {
+			prefix, suffix := splitFinalReplyUnitRunes(queue[0].source)
+			if prefix == "" {
+				return finalReplyUnit{}, nil
+			}
+			queue = append(splitFinalReplyUnit(queue[0], []string{prefix, suffix}), queue[1:]...)
+			continue
+		}
+		queue = append(splitFinalReplyUnit(queue[0], exploded), queue[1:]...)
 	}
-	return "", nil
+	return finalReplyUnit{}, nil
 }
 
-func packFinalReplyUnits(units []string, title, subtitle string, elements []map[string]any) (string, []string, bool) {
-	var body strings.Builder
+func packFinalReplyUnits(units []finalReplyUnit, title, subtitle string, elements []map[string]any) (finalReplyUnit, []finalReplyUnit, bool) {
+	var body finalReplyUnit
 	for i, unit := range units {
-		candidate := body.String() + unit
-		if finalReplyChunkFits(newFinalReplyChunk(title, subtitle, candidate, elements)) {
-			body.WriteString(unit)
+		candidate := body.append(unit)
+		if finalReplyChunkFits(newFinalReplyChunkFromUnit(title, subtitle, candidate, elements)) {
+			body = candidate
 			continue
 		}
-		if body.Len() == 0 {
-			return "", nil, false
+		if body.source == "" {
+			return finalReplyUnit{}, nil, false
 		}
-		return body.String(), append([]string(nil), units[i:]...), true
+		return body, append([]finalReplyUnit(nil), units[i:]...), true
 	}
-	return body.String(), nil, true
+	return body, nil, true
 }
 
 func finalReplyChunkFits(chunk finalReplyChunk) bool {
@@ -114,7 +175,12 @@ func explodeFinalReplyUnit(unit string) []string {
 	if unit == "" {
 		return []string{unit}
 	}
-	if parts := explodeFencedFinalReplyUnit(unit); len(parts) > 1 {
+	segments := markdown.SplitFenceSegments(unit)
+	if len(segments) > 1 {
+		parts := make([]string, 0, len(segments))
+		for _, segment := range segments {
+			parts = append(parts, segment.Text)
+		}
 		return parts
 	}
 	if parts := splitPreservingDoubleNewlines(unit); len(parts) > 1 {
@@ -130,38 +196,90 @@ func explodeFinalReplyUnit(unit string) []string {
 	return []string{prefix, suffix}
 }
 
-func explodeFencedFinalReplyUnit(unit string) []string {
-	segments := markdown.SplitFenceSegments(unit)
-	if len(segments) != 1 || !segments[0].Fenced || segments[0].Text != unit {
+func explodeFencedFinalReplyUnit(unit finalReplyUnit) []finalReplyUnit {
+	segments := markdown.SplitFenceSegments(unit.source)
+	if len(segments) != 1 || !segments[0].Fenced || segments[0].Text != unit.source {
 		return nil
 	}
-	lines := strings.SplitAfter(unit, "\n")
-	if len(lines) < 3 {
+	lines := strings.SplitAfter(unit.source, "\n")
+	if lines[len(lines)-1] == "" {
+		lines = lines[:len(lines)-1]
+	}
+	if len(lines) < 2 {
 		return nil
 	}
 	open := lines[0]
 	closeLine := lines[len(lines)-1]
-	openChar, openCount, openOK := markdown.FenceMarker(open)
-	closeChar, closeCount, closeOK := markdown.FenceMarker(closeLine)
-	if !openOK || !closeOK || openChar != closeChar || closeCount < openCount {
+	markerStart := strings.IndexAny(open, "`~")
+	if markerStart < 0 {
 		return nil
 	}
-	inner := lines[1 : len(lines)-1]
+	openChar, openCount, openOK := markdown.FenceMarker(open[markerStart:])
+	if !openOK {
+		return nil
+	}
+	// Repeated container prefixes must not recreate a list-item marker.
+	containerPrefix := strings.Map(func(char rune) rune {
+		if char == '>' || char == '\t' {
+			return char
+		}
+		return ' '
+	}, open[:markerStart])
+	continuation := finalReplyUnit{source: containerPrefix}
+	if indent := unit.quotes[0]; indent > 0 {
+		continuation.quotes = map[int]int{0: indent}
+	}
+	closeStart := len(unit.source)
+	opening := unit.slice(0, len(open))
+	closing := continuation.append(finalReplyUnit{source: strings.Repeat(string(openChar), openCount) + "\n"})
+	inner := lines[1:]
+	closingCandidate := closeLine
+	for depth := 0; depth < strings.Count(containerPrefix, ">"); depth++ {
+		closingCandidate = strings.TrimLeft(closingCandidate, " \t")
+		if !strings.HasPrefix(closingCandidate, ">") {
+			closingCandidate = ""
+			break
+		}
+		closingCandidate = closingCandidate[1:]
+	}
+	if markdown.IsClosingFence(closingCandidate, openChar, openCount) {
+		closeStart -= len(closeLine)
+		closing = unit.slice(closeStart, len(unit.source))
+		inner = lines[1 : len(lines)-1]
+	}
+	if len(inner) == 0 {
+		return nil
+	}
+	var split int
+	var secondPrefix finalReplyUnit
 	if len(inner) >= 2 {
-		mid := len(inner) / 2
-		return []string{
-			open + strings.Join(inner[:mid], "") + closeLine,
-			open + strings.Join(inner[mid:], "") + closeLine,
+		split = len(open) + len(strings.Join(inner[:len(inner)/2], ""))
+	} else {
+		prefix, suffix := splitFinalReplyUnitRunes(inner[0])
+		if prefix == "" || suffix == "" {
+			return nil
+		}
+		split = len(open) + len(prefix)
+		secondPrefix = continuation
+	}
+	first := opening.append(unit.slice(len(open), split))
+	if !strings.HasSuffix(first.source, "\n") {
+		first = first.append(finalReplyUnit{source: "\n"})
+	}
+	second := opening.append(secondPrefix).append(unit.slice(split, closeStart))
+	if !strings.HasSuffix(second.source, "\n") {
+		second = second.append(finalReplyUnit{source: "\n"})
+	}
+	parts := []finalReplyUnit{
+		first.append(closing),
+		second.append(closing),
+	}
+	for _, part := range parts {
+		if len(part.source) >= len(unit.source) {
+			return nil
 		}
 	}
-	prefix, suffix := splitFinalReplyUnitRunes(inner[0])
-	if prefix == "" || suffix == "" {
-		return nil
-	}
-	return []string{
-		open + prefix + closeLine,
-		open + suffix + closeLine,
-	}
+	return parts
 }
 
 func splitPreservingDoubleNewlines(text string) []string {
@@ -191,6 +309,9 @@ func splitPreservingLines(text string) []string {
 		return nil
 	}
 	parts := strings.SplitAfter(text, "\n")
+	if parts[len(parts)-1] == "" {
+		parts = parts[:len(parts)-1]
+	}
 	if len(parts) <= 1 {
 		return nil
 	}

@@ -20,6 +20,11 @@ func finalReplyCardDocument(title, subtitle, body, themeKey string, extraElement
 }
 
 func renderFinalCardMarkdown(text string) string {
+	return renderFinalCardMarkdownWithQuotes(text, finalCardQuoteIndents(text))
+}
+
+func renderFinalCardMarkdownWithQuotes(text string, indents map[int]int) string {
+	text = renderFinalCardBlockquotes(text, indents)
 	segments := markdown.SplitFenceSegments(text)
 	if len(segments) == 0 {
 		return ""
@@ -46,10 +51,14 @@ func renderFinalCardFence(text string) string {
 			indent++
 		}
 	}
-	fenceChar, fenceCount, _ := markdown.FenceMarker(opening)
+	fenceChar, fenceCount, ok := markdown.FenceMarker(opening)
+	if !ok {
+		// Container prefixes are part of quoted code, whose outer quote
+		// indentation was already normalized before fence segmentation.
+		return text
+	}
 	for i, line := range lines {
-		char, count, ok := markdown.FenceMarker(line)
-		if i == 0 || (ok && char == fenceChar && count >= fenceCount) {
+		if i == 0 || markdown.IsClosingFence(line, fenceChar, fenceCount) {
 			lines[i] = strings.TrimLeft(line, " \t")
 			continue
 		}

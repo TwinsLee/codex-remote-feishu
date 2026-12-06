@@ -20,22 +20,23 @@ func finalReplyCardDocument(title, subtitle, body, themeKey string, extraElement
 }
 
 func renderFinalCardMarkdown(text string) string {
-	return renderFinalCardMarkdownWithQuotes(text, finalCardQuoteIndents(text))
+	return renderFinalCardMarkdownWithPrefixes(text, finalCardSourcePrefixes(text))
 }
 
-func renderFinalCardMarkdownWithQuotes(text string, indents map[int]int) string {
-	text = renderFinalCardBlockquotes(text, indents)
+func renderFinalCardMarkdownWithPrefixes(text string, indents map[int]finalCardSourcePrefix) string {
+	text = renderFinalCardSourcePrefixes(text, indents)
 	segments := markdown.SplitFenceSegments(text)
 	if len(segments) == 0 {
 		return ""
 	}
 	var out strings.Builder
+	tableCount := 0
 	for _, segment := range segments {
 		if segment.Fenced {
 			out.WriteString(renderFinalCardFence(segment.Text))
 			continue
 		}
-		out.WriteString(renderFinalCardMarkdownInline(segment.Text))
+		out.WriteString(renderFinalCardMarkdownInline(normalizeFinalCardMarkdownTables(segment.Text, &tableCount)))
 	}
 	return out.String()
 }

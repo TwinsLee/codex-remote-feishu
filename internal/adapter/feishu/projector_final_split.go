@@ -15,22 +15,22 @@ type finalReplyChunk struct {
 	elements     []map[string]any
 }
 
-// Quote classification belongs to the complete reply. Carry source positions
-// through splitting so a continuation does not reinterpret a deep list quote
-// as standalone indented code.
+// Classify containers on the complete reply, retaining prefixes and fenced
+// block identity when a continuation no longer has its original list parents.
 type finalReplyUnit struct {
-	source string
-	quotes map[int]int
+	source   string
+	prefixes map[int]finalCardSourcePrefix
+	fenced   bool
 }
 
 func (unit finalReplyUnit) slice(start, end int) finalReplyUnit {
 	part := finalReplyUnit{source: unit.source[start:end]}
-	for offset, indent := range unit.quotes {
-		if offset >= start && offset+indent <= end {
-			if part.quotes == nil {
-				part.quotes = make(map[int]int)
+	for offset, prefix := range unit.prefixes {
+		if offset >= start && offset < end && offset+prefix.Remove <= end {
+			if part.prefixes == nil {
+				part.prefixes = make(map[int]finalCardSourcePrefix)
 			}
-			part.quotes[offset-start] = indent
+			part.prefixes[offset-start] = prefix
 		}
 	}
 	return part
@@ -38,13 +38,13 @@ func (unit finalReplyUnit) slice(start, end int) finalReplyUnit {
 
 func (unit finalReplyUnit) append(other finalReplyUnit) finalReplyUnit {
 	combined := finalReplyUnit{source: unit.source + other.source}
-	if len(unit.quotes)+len(other.quotes) > 0 {
-		combined.quotes = make(map[int]int, len(unit.quotes)+len(other.quotes))
-		for offset, indent := range unit.quotes {
-			combined.quotes[offset] = indent
+	if len(unit.prefixes)+len(other.prefixes) > 0 {
+		combined.prefixes = make(map[int]finalCardSourcePrefix, len(unit.prefixes)+len(other.prefixes))
+		for offset, indent := range unit.prefixes {
+			combined.prefixes[offset] = indent
 		}
-		for offset, indent := range other.quotes {
-			combined.quotes[len(unit.source)+offset] = indent
+		for offset, indent := range other.prefixes {
+			combined.prefixes[len(unit.source)+offset] = indent
 		}
 	}
 	return combined
@@ -54,10 +54,10 @@ func splitFinalReplyUnit(unit finalReplyUnit, parts []string) []finalReplyUnit {
 	units := make([]finalReplyUnit, 0, len(parts))
 	offset := 0
 	for _, part := range parts {
-		// Synthetic fence delimiters only occur in standalone fenced units,
-		// which have no quote prefixes to carry.
+		// Generic splits are contiguous source slices. Synthetic fence
+		// delimiters are constructed separately with their source metadata.
 		piece := finalReplyUnit{source: part}
-		if len(unit.quotes) > 0 {
+		if len(unit.prefixes) > 0 {
 			piece = unit.slice(offset, offset+len(part))
 		}
 		units = append(units, piece)
@@ -68,12 +68,19 @@ func splitFinalReplyUnit(unit finalReplyUnit, parts []string) []finalReplyUnit {
 
 func splitFinalReplyBodies(rawBody, primaryTitle, primarySubtitle string, primaryElements []map[string]any) []finalReplyChunk {
 	rawBody = normalizeFinalCardSource(rawBody)
-	unit := finalReplyUnit{source: rawBody, quotes: finalCardQuoteIndents(rawBody)}
+	unit := finalReplyUnit{source: rawBody, prefixes: finalCardSourcePrefixes(rawBody)}
 	primary := newFinalReplyChunkFromUnit(primaryTitle, primarySubtitle, unit, primaryElements)
 	if finalReplyChunkFits(primary) {
 		return []finalReplyChunk{primary}
 	}
-	remaining := []finalReplyUnit{unit}
+	remaining := make([]finalReplyUnit, 0)
+	offset := 0
+	for _, segment := range markdown.SplitFenceSegments(rawBody) {
+		part := unit.slice(offset, offset+len(segment.Text))
+		part.fenced = segment.Fenced
+		remaining = append(remaining, part)
+		offset += len(segment.Text)
+	}
 	chunks := make([]finalReplyChunk, 0, 4)
 	first := true
 	for len(remaining) > 0 {
@@ -100,7 +107,7 @@ func splitFinalReplyBodies(rawBody, primaryTitle, primarySubtitle string, primar
 }
 
 func newFinalReplyChunk(title, subtitle, rawBody string, elements []map[string]any) finalReplyChunk {
-	unit := finalReplyUnit{source: rawBody, quotes: finalCardQuoteIndents(rawBody)}
+	unit := finalReplyUnit{source: rawBody, prefixes: finalCardSourcePrefixes(rawBody)}
 	return newFinalReplyChunkFromUnit(title, subtitle, unit, elements)
 }
 
@@ -109,7 +116,7 @@ func newFinalReplyChunkFromUnit(title, subtitle string, unit finalReplyUnit, ele
 		title:        strings.TrimSpace(title),
 		subtitle:     strings.TrimSpace(subtitle),
 		sourceBody:   unit.source,
-		renderedBody: renderFinalCardMarkdownWithQuotes(unit.source, unit.quotes),
+		renderedBody: renderFinalCardMarkdownWithPrefixes(unit.source, unit.prefixes),
 		elements:     elements,
 	}
 }
@@ -197,9 +204,11 @@ func explodeFinalReplyUnit(unit string) []string {
 }
 
 func explodeFencedFinalReplyUnit(unit finalReplyUnit) []finalReplyUnit {
-	segments := markdown.SplitFenceSegments(unit.source)
-	if len(segments) != 1 || !segments[0].Fenced || segments[0].Text != unit.source {
-		return nil
+	if !unit.fenced {
+		segments := markdown.SplitFenceSegments(unit.source)
+		if len(segments) != 1 || !segments[0].Fenced || segments[0].Text != unit.source {
+			return nil
+		}
 	}
 	lines := strings.SplitAfter(unit.source, "\n")
 	if lines[len(lines)-1] == "" {
@@ -226,8 +235,8 @@ func explodeFencedFinalReplyUnit(unit finalReplyUnit) []finalReplyUnit {
 		return ' '
 	}, open[:markerStart])
 	continuation := finalReplyUnit{source: containerPrefix}
-	if indent := unit.quotes[0]; indent > 0 {
-		continuation.quotes = map[int]int{0: indent}
+	if prefix := unit.prefixes[0]; prefix.Remove > 0 || prefix.Padding > 0 {
+		continuation.prefixes = map[int]finalCardSourcePrefix{0: prefix}
 	}
 	closeStart := len(unit.source)
 	opening := unit.slice(0, len(open))
@@ -274,10 +283,11 @@ func explodeFencedFinalReplyUnit(unit finalReplyUnit) []finalReplyUnit {
 		first.append(closing),
 		second.append(closing),
 	}
-	for _, part := range parts {
+	for i, part := range parts {
 		if len(part.source) >= len(unit.source) {
 			return nil
 		}
+		parts[i].fenced = true
 	}
 	return parts
 }

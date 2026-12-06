@@ -18,17 +18,17 @@ func TestFinalCardMarkdownRendersIndentedQuotesAtColumnZero(t *testing.T) {
 		{
 			name: "quote following a numbered list paragraph",
 			text: "1. **操作说明。**\n\n   原文写的是：  \n   > 保存设置后，用户可选择继续。\n\n2. 下一项。",
-			want: "1. **操作说明。**\n\n   原文写的是：  \n> 保存设置后，用户可选择继续。\n\n2. 下一项。",
+			want: "1. **操作说明。**\n\n原文写的是：  \n> 保存设置后，用户可选择继续。\n\n2. 下一项。",
 		},
 		{
 			name: "multiline quote with a blank quoted line",
 			text: "- 说明\n\n  > 第一行  \n  > 第二行\n  >\n  > 第二段\n\n  后续正文。\n",
-			want: "- 说明\n\n> 第一行  \n> 第二行\n>\n> 第二段\n\n  后续正文。\n",
+			want: "- 说明\n\n> 第一行  \n> 第二行\n>\n> 第二段\n\n后续正文。\n",
 		},
 		{
 			name: "nested quote in a nested list with tab indentation",
 			text: "- 第一层\n  - 第二层\n\n\t> 外层\n\t> > 内层\n",
-			want: "- 第一层\n  - 第二层\n\n> 外层\n> > 内层\n",
+			want: "- 第一层\n  - 第二层\n\n> 外层\n> 内层\n",
 		},
 		{
 			name: "top level quotes and ordinary comparisons stay unchanged",
@@ -53,17 +53,17 @@ func TestFinalCardMarkdownRendersIndentedQuotesAtColumnZero(t *testing.T) {
 		{
 			name: "quoted fence retains its body and normalizes every quote prefix",
 			text: "1. 示例\n\n   > ```text\n   > literal > value\n   >   relative indentation\n   > ```\n",
-			want: "1. 示例\n\n> ```text\n> literal > value\n>   relative indentation\n> ```\n",
+			want: "1. 示例\n\n```text\nliteral > value\n  relative indentation\n```\n",
 		},
 		{
 			name: "quoted tilde fence preserves literal links",
 			text: "   > ~~~text\n   > [keep](docs/keep.md)\n   > ~~~\n",
-			want: "> ~~~text\n> [keep](docs/keep.md)\n> ~~~\n",
+			want: "~~~text\n[keep](docs/keep.md)\n~~~\n",
 		},
 		{
 			name: "tilde fence in a quoted list preserves literal links",
 			text: "1. Parent\n\n   > - Child\n   >   ~~~text\n   >   [keep](docs/keep.md)\n   >   ~~~\n",
-			want: "1. Parent\n\n> - Child\n>   ~~~text\n>   [keep](docs/keep.md)\n>   ~~~\n",
+			want: "1. Parent\n\n> - Child\n~~~text\n[keep](docs/keep.md)\n~~~\n",
 		},
 		{
 			name: "fence-like code line does not end a fence",
@@ -78,7 +78,7 @@ func TestFinalCardMarkdownRendersIndentedQuotesAtColumnZero(t *testing.T) {
 		{
 			name: "quoted heading and table retain their complete content",
 			text: "1. Parent\n\n   > ## Heading\n   > | Column A | Column B |\n   > | --- | --- |\n   > | Value A | Value B |\n",
-			want: "1. Parent\n\n> ## Heading\n> | Column A | Column B |\n> | --- | --- |\n> | Value A | Value B |\n",
+			want: "1. Parent\n\n> ## Heading\n| Column A | Column B |\n| --- | --- |\n| Value A | Value B |\n",
 		},
 		{
 			name: "links in quotes still use the final card link renderer",

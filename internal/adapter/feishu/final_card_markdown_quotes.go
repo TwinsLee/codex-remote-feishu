@@ -101,7 +101,21 @@ func finalCardSourcePrefixes(source string) map[int]finalCardSourcePrefix {
 		return ast.WalkContinue, nil
 	})
 	liftFinalCardQuotedTables(source, quotes.prefixes, codeLines)
+	separateFinalCardQuoteParagraphs(source, quotes.prefixes, codeLines)
 	return quotes.prefixes
+}
+
+func separateFinalCardQuoteParagraphs(source string, prefixes map[int]finalCardSourcePrefix, codeLines map[int]bool) {
+	offset := 0
+	for _, line := range strings.SplitAfter(source, "\n") {
+		prefix, tracked := prefixes[offset]
+		if tracked && !codeLines[offset] && strings.Trim(line[prefix.Remove:], " \t\r\n") == ">" {
+			// Feishu joins paragraphs separated by empty quote markers.
+			// Preserve the line ending but lift this separator out of the quote.
+			prefixes[offset] = finalCardSourcePrefix{Remove: len(strings.TrimRight(line, "\r\n"))}
+		}
+		offset += len(line)
+	}
 }
 
 func finalCardSourceLineStart(source string, offset int) int {

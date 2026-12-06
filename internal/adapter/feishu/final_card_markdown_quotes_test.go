@@ -23,7 +23,7 @@ func TestFinalCardMarkdownRendersIndentedQuotesAtColumnZero(t *testing.T) {
 		{
 			name: "multiline quote with a blank quoted line",
 			text: "- 说明\n\n  > 第一行  \n  > 第二行\n  >\n  > 第二段\n\n  后续正文。\n",
-			want: "- 说明\n\n> 第一行  \n> 第二行\n>\n> 第二段\n\n后续正文。\n",
+			want: "- 说明\n\n> 第一行  \n> 第二行\n\n> 第二段\n\n后续正文。\n",
 		},
 		{
 			name: "nested quote in a nested list with tab indentation",

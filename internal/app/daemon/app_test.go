@@ -1203,6 +1203,7 @@ func TestDaemonRunGracefulShutdownDeliversFinalNoticeBeforeGatewayStops(t *testi
 	gateway := newLifecycleGateway()
 	app := New("127.0.0.1:0", "127.0.0.1:0", gateway, agentproto.ServerIdentity{})
 	app.service.MaterializeSurface("surface-1", "", "chat-1", "user-1")
+	app.service.Surface("surface-1").AttachedInstanceID = "inst-1"
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -1254,6 +1255,8 @@ func TestDaemonShutdownContinuesFinalNoticeFanoutAfterTimeout(t *testing.T) {
 	app.shutdownNoticeTimeout = 25 * time.Millisecond
 	app.service.MaterializeSurface("surface-1", "", "chat-1", "user-1")
 	app.service.MaterializeSurface("surface-2", "", "chat-2", "user-2")
+	app.service.Surface("surface-1").AttachedInstanceID = "inst-1"
+	app.service.Surface("surface-2").AttachedInstanceID = "inst-2"
 
 	start := time.Now()
 	if err := app.Shutdown(context.Background()); err != nil {
@@ -1281,6 +1284,9 @@ func TestDaemonShutdownNoticeSkipsFeishuGroupSurfaces(t *testing.T) {
 	app.service.MaterializeSurface("feishu:app-1:user:ou_user", "app-1", "oc_p2p", "ou_user")
 	app.service.MaterializeSurface("feishu:app-1:chat:oc_room", "app-1", "oc_room", "ou_user")
 	app.service.MaterializeSurface("surface-1", "", "chat-1", "user-1")
+	for _, id := range []string{"feishu:app-1:user:ou_user", "feishu:app-1:chat:oc_room", "surface-1"} {
+		app.service.Surface(id).AttachedInstanceID = "inst-1"
+	}
 
 	events := app.beginShutdownNotices()
 

@@ -18,6 +18,9 @@ import (
 
 const daemonShutdownNoticeText = "服务正在关闭，当前飞书窗口会暂时离线。若稍后完成重启或升级，请重新发送消息或命令继续使用。"
 
+// Leave time for the process to exit before a service manager's stop deadline.
+const defaultShutdownGracePeriod = 4 * time.Second
+
 type relayShutdownTarget struct {
 	InstanceID string
 	PID        int
@@ -36,6 +39,9 @@ func (a *App) Shutdown(ctx context.Context) error {
 		return nil
 	}
 	a.shutdownStarted = true
+	if shutdownMode(ctx) != shutdownctx.ModeConsoleClose {
+		a.shutdownDeadline = time.Now().Add(a.shutdownGracePeriodValue())
+	}
 	a.shutdownMu.Unlock()
 	_ = a.publishDesktopSessionState(desktopsession.StateQuitting)
 	defer func() {
@@ -49,10 +55,11 @@ func (a *App) Shutdown(ctx context.Context) error {
 	}
 
 	events := a.beginShutdownNotices()
-	handledRelayTargets, relayDrainErr := a.shutdownRelayInstancesWithTimeout(a.shutdownDrainTimeoutValue(), a.shutdownDrainPollValue())
+	noticesDone := a.startShutdownNotices(events)
+	handledRelayTargets, relayDrainErr := a.shutdownRelayInstancesWithTimeout(a.shutdownTimeRemaining(a.shutdownDrainTimeoutValue()), a.shutdownDrainPollValue())
 	a.stopIngressAndServers()
 
-	a.deliverShutdownNotices(events)
+	a.waitShutdownNotices(noticesDone)
 	a.stopGatewayRuntime(true)
 	cleanupErr := a.shutdownManagedHeadless(handledRelayTargets)
 	return a.finishShutdown(relayDrainErr, cleanupErr)
@@ -95,28 +102,29 @@ func (a *App) stopGatewayRuntime(wait bool) {
 		return
 	}
 
-	timer := time.NewTimer(a.gatewayStopTimeoutValue())
+	timeout := a.shutdownTimeRemaining(a.gatewayStopTimeoutValue())
+	timer := time.NewTimer(timeout)
 	defer timer.Stop()
 	select {
 	case <-done:
 	case <-timer.C:
-		log.Printf("daemon shutdown: gateway stop exceeded timeout=%s", a.gatewayStopTimeoutValue())
+		log.Printf("daemon shutdown: gateway stop exceeded timeout=%s", timeout)
 	}
 }
 
-func (a *App) beginShutdownNotices() []eventcontract.Event {
+func (a *App) beginShutdownNotices() []shutdownNoticeDelivery {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
 	a.shuttingDown = true
 	surfaces := a.service.Surfaces()
-	events := make([]eventcontract.Event, 0, len(surfaces))
+	deliveries := make([]shutdownNoticeDelivery, 0, len(surfaces))
 	seen := make(map[string]struct{}, len(surfaces))
 	for _, surface := range surfaces {
 		if surface == nil {
 			continue
 		}
-		if !surfaceAllowsDaemonLifecycleNotice(surface) {
+		if !a.surfaceAllowsDaemonLifecycleNoticeLocked(surface) {
 			continue
 		}
 		surfaceID := strings.TrimSpace(surface.SurfaceSessionID)
@@ -128,38 +136,16 @@ func (a *App) beginShutdownNotices() []eventcontract.Event {
 		}
 		seen[surfaceID] = struct{}{}
 		notice := orchestrator.GlobalRuntimeShutdownNotice(daemonShutdownNoticeText)
-		events = append(events, eventcontract.Event{
+		event := eventcontract.Event{
 			Kind:             eventcontract.KindNotice,
 			SurfaceSessionID: surfaceID,
 			Notice:           &notice,
-		})
-	}
-	return events
-}
-
-func (a *App) deliverShutdownNotices(events []eventcontract.Event) {
-	if len(events) == 0 {
-		return
-	}
-
-	deadline := time.Now().Add(a.shutdownGracePeriodValue())
-	for _, event := range events {
-		remaining := time.Until(deadline)
-		if remaining <= 0 {
-			log.Printf("daemon shutdown: final notice grace exhausted before surface=%s", event.SurfaceSessionID)
-			return
 		}
-		timeout := remaining
-		if perNotice := a.shutdownNoticeTimeoutValue(); perNotice > 0 && perNotice < timeout {
-			timeout = perNotice
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), timeout)
-		err := a.deliverUIEventWithContext(ctx, event)
-		cancel()
-		if err != nil {
-			log.Printf("daemon shutdown: final notice failed: surface=%s err=%v", event.SurfaceSessionID, err)
+		if delivery, ok := a.prepareShutdownNoticeLocked(event); ok {
+			deliveries = append(deliveries, delivery)
 		}
 	}
+	return deliveries
 }
 
 func (a *App) clearListeners() {
@@ -174,9 +160,28 @@ func (a *App) clearListeners() {
 
 func (a *App) shutdownGracePeriodValue() time.Duration {
 	if a.shutdownGracePeriod <= 0 {
-		return 5 * time.Second
+		return defaultShutdownGracePeriod
 	}
 	return a.shutdownGracePeriod
+}
+
+// All blocking shutdown phases consume the same budget, rather than each
+// starting a fresh timeout after the preceding phase finishes.
+func (a *App) shutdownTimeRemaining(limit time.Duration) time.Duration {
+	a.shutdownMu.Lock()
+	deadline := a.shutdownDeadline
+	a.shutdownMu.Unlock()
+	if deadline.IsZero() {
+		return limit
+	}
+	remaining := time.Until(deadline)
+	if remaining < 0 {
+		return 0
+	}
+	if remaining < limit {
+		return remaining
+	}
+	return limit
 }
 
 func (a *App) shutdownNoticeTimeoutValue() time.Duration {
@@ -230,7 +235,9 @@ func (a *App) shutdownRelayInstancesWithTimeout(drainTimeout, poll time.Duration
 		log.Printf("daemon shutdown: requested wrapper exit: instance=%s pid=%d", target.InstanceID, target.PID)
 	}
 
-	remaining := a.waitForRelayShutdownTargetsWithTimeout(targets, drainTimeout, poll)
+	// Sending exit commands can itself consume the budget (e.g. a slow relay
+	// socket). Do not start a fresh drain wait with the earlier remaining time.
+	remaining := a.waitForRelayShutdownTargetsWithTimeout(targets, a.shutdownTimeRemaining(drainTimeout), poll)
 	handled := make(map[string]struct{}, len(targets))
 	remainingSet := make(map[string]relayShutdownTarget, len(remaining))
 	for _, target := range remaining {

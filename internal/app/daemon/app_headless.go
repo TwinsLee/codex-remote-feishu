@@ -608,7 +608,7 @@ func (a *App) shutdownManagedHeadless(skipStop map[string]struct{}) error {
 		if _, handled := skipStop[target.InstanceID]; handled {
 			log.Printf("managed headless shutdown cleanup: instance=%s handled by relay drain", target.InstanceID)
 		} else if target.PID > 0 {
-			if err := a.stopProcess(target.PID, a.headlessRuntime.KillGrace); err != nil {
+			if err := a.stopProcess(target.PID, a.shutdownTimeRemaining(a.headlessRuntime.KillGrace)); err != nil {
 				log.Printf("managed headless shutdown cleanup failed: instance=%s pid=%d err=%v", target.InstanceID, target.PID, err)
 				errs = append(errs, fmt.Errorf("stop managed headless %s (pid %d): %w", target.InstanceID, target.PID, err))
 			} else {

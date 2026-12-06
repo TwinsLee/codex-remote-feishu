@@ -1,8 +1,8 @@
 # Feishu 卡片 UI 状态机
 
 > Type: `general`
-> Updated: `2026-12-05`
-> Summary: Codex 模型重连通知复用共享过程卡，同一行更新并在模型输出或 turn 结束时落定。
+> Updated: `2026-12-07`
+> Summary: 明确停服系统卡只面向保留工作目标的私聊，以冻结快照跨 bot 并行发送，保持独立 append-only。
 
 ## 1. 文档定位
 
@@ -698,6 +698,7 @@ MCP request 卡片当前新增的可视语义：
   - 它们通过 `control.Notice.DeliveryClass=global_runtime` 明确标记，不再只靠“刚好没传 `SourceMessageID`”这种隐式约定
   - projector 当前对所有 notice 都不会 reply 到任何 turn 源消息；`global runtime` 的特殊点只剩 dedupe / family 与独立系统车道
   - 当前这条车道覆盖真正脱离当前 owner-card / guidance-card 上下文的：surface resume failure、无 active guidance card 可复用的 VS Code resume failure / `open VS Code` prompt、`attached_instance_transport_degraded`、`daemon_shutting_down`、`gateway_apply_failed`
+  - `daemon_shutting_down` 仅面向保留 live / durable 工作目标的私聊，已 detach 且无恢复目标、`Abandoning` 与群聊跳过。停服时锁内冻结收件目标并沿用 notice projector，跨 bot 并行、同 bot 保序，和 wrapper drain 重叠。它仍是无业务动作的独立系统卡，不借用回复链、不回写 surface 消息历史、不修改会话选择或恢复目标；启动恢复通知保持原合同。完整筛选与等待预算见 [核心状态机 §2.5](remote-surface-state-machine.md#25-停服通知与保留的工作目标)。
   - 投递失败的 `gateway_apply_failed` 在同一机器人身份下对同一会话串行投递，当前批次会接续处理投递期间新增的通知，仍无法投递则留待后续。身份退役会放弃旧队列，新身份可独立投递。提示用户先查当前状态再决定是否重试。已经不是卡片的目标无法重新 patch，按不可重试处理。
   - 若 `VS Code` 兼容修复、`open VS Code` prompt、恢复成功/失败或 `not_attached_vscode` guidance 已经拥有当前 surface 的 active `vscode guidance card`，daemon 会先把 notice 改写成 patchable direct-command card 并回写同一张 guidance card；只有没有可复用 guidance card 的后台 runtime 路径才会落到这条独立车道
 - 这些真正的 global runtime 系统提示不会借用 final-card anchor 或 turn reply-chain；它们仍作为独立系统提示出现在主时间线

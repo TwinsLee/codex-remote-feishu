@@ -1,8 +1,8 @@
 # Remote Surface 核心状态机
 
 > Type: `general`
-> Updated: `2026-12-05`
-> Summary: 明确 Codex 模型重连仅更新当前 turn 的共享进度，不改变执行、重试和队列状态。
+> Updated: `2026-12-07`
+> Summary: 停服通知按保留的工作目标筛选，冻结收件快照后跨 bot 并行投递，与后台收尾共享等待预算。
 > 1. visible 但 contract mismatch 的 workspace/session 仍然可见，不会再被 `/list`、`/use`、workspace recency、target picker 直接吞掉；
 > 2. 这些 mismatch 候选不会再假装“可直接接管”；
 > 3. detached `/use`、headless exact-thread restore、workspace attach、startup resume、`/mode` backend switch、`/claudeprofile`、`/codexprofile`、`/opencodeprofile` 现在都会统一先判定 `attach visible compatible / reuse managed compatible / restart managed incompatible / fresh-start matching headless / reject`，而不是各自维护平行 continuation；
@@ -187,6 +187,15 @@ Feishu 群聊 surface 之上现在还有一层 room context coordination record�
 6. controller 分别保存传输状态/错误与最近的出站错误，再投影既有 `GatewayStatus`；传输错误优先，传输 `connected` 但出站失败时投影 `degraded`。当前 runtime 后续消息发送或卡片更新成功会清除出站错误，只有传输也已连接才恢复 `connected`；不会更新 `LastConnectedAt`，也不会掩盖真正的断线、鉴权失败或停止状态。成功的读取、reaction/delete 批次或空操作不作为消息重新送达的证明。
 7. 调用绑定解析时的 worker、generation、runtime 与递增序号；结果只能更新同一 worker/generation，较早调用的晚到结果不覆盖已经完成的较新结果。worker 退休时同步传输 `stopped`，callback 排空窗口内的结果也不能将其恢复为在线；独立的凭据/连接验证只更新时间，不清运行错误。这个内存内的健康状态恢复不重放失败卡片或用户任务，不改变 thread、queue、claim、卡片 owner 或回调 freshness。
 8. PATCH 日志只记录进程内调用关联 ID、gateway/message/API、SDK 调用尝试序号、耗时、HTTP 状态、业务码和平台请求/日志 ID；无响应字段标记未知，不记录凭据、消息正文或错误响应原文。SDK 调用尝试数不等于其内部 HTTP 次数；原有限流重试保留，业务码 `2200` 不新增重试。
+
+### 2.5 停服通知与保留的工作目标
+
+- `daemon_shutting_down` 不再仅凭已知私聊身份投递。没有 live attachment、selected thread、workspace continuation、prepared thread 或有效 pending launch，且没有 durable recovery target 的 surface 保持安静；显式 `/detach` / `/workspace detach` 清除恢复目标后不收停服通知。`Abandoning` 也跳过；飞书群聊继续不接收后台停服通知。
+- 已接管 workspace 但未选 thread 的 `R1 AttachedUnbound`、`R5 NewThreadReady`、仍保留恢复目标的 latent `R0` 均可收到提醒；不能单凭 `SelectedThreadID == ""` 判断已 detach。空 `PendingHeadless` 占位不算工作目标。
+- 停服开始时在 `a.mu` 下同时完成资格判断、gateway / 收件地址快照和 notice projection。发送 worker 只执行冻结的 outbound operations，不重新解析 service 路由、不更新 surface 消息历史，也不触发恢复、改绑或清理持久化目标。
+- 按 gateway 分组投递：不同 bot 并行，同 bot 内保序；发送与 wrapper drain 同时开始，gateway 保持到投递完成或共同截止。每条通知最多等待两秒；停服从开始共用默认四秒等待预算，drain / gateway stop / headless graceful wait 不再各自累加完整超时。
+- 通知是 best-effort，缺少收件地址、截止前未能尝试、成功与失败均记录日志，不为通知失败重放业务请求。重复 `Shutdown` 不重复发送。四秒是共享等待预算，进程强制回收确认和文件/系统调用仍同步完成，不通过遗留 kill goroutine 换取硬性返回时间。
+- 此策略不改变启动恢复通知、session/workspace owner、队列、草稿、callback freshness 或显式 detach 的持久化合同。
 
 ## 3. 当前状态机的五层结构与运行时 overlay
 

@@ -113,6 +113,7 @@ type App struct {
 	daemonStartedAt   time.Time
 	daemonLifecycleID string
 	shutdownStarted   bool
+	shutdownDeadline  time.Time // protected by shutdownMu
 	shuttingDown      bool
 
 	commandSeq       uint64
@@ -242,7 +243,7 @@ func New(relayAddr, apiAddr string, gateway feishu.Gateway, serverIdentity agent
 		relayConnections:            map[string]*relayConnectionState{},
 		adminAuth:                   authManager,
 		webPreviewGrants:            map[string]*previewGrantRecord{},
-		shutdownGracePeriod:         5 * time.Second,
+		shutdownGracePeriod:         defaultShutdownGracePeriod,
 		shutdownNoticeTimeout:       2 * time.Second,
 		gatewayStopTimeout:          3 * time.Second,
 		shutdownDrainTimeout:        3 * time.Second,

@@ -75,16 +75,24 @@ func finalCardSourcePrefixes(source string) map[int]finalCardSourcePrefix {
 			}
 		}
 		if node.Kind() == ast.KindCodeSpan {
+			spanLines := make(map[int]bool)
 			for child := node.FirstChild(); child != nil; child = child.NextSibling() {
 				if value, ok := child.(*ast.Text); ok {
 					for offset := value.Segment.Start; offset < value.Segment.Stop; {
-						codeLines[finalCardSourceLineStart(source, offset)] = true
+						spanLines[finalCardSourceLineStart(source, offset)] = true
 						end := strings.IndexByte(source[offset:value.Segment.Stop], '\n')
 						if end < 0 {
 							break
 						}
 						offset += end + 1
 					}
+				}
+			}
+			// Only multiline spans can contain literal line-prefix/table syntax.
+			// A normal single-line code cell must not protect the whole table row.
+			if len(spanLines) > 1 {
+				for start := range spanLines {
+					codeLines[start] = true
 				}
 			}
 		}

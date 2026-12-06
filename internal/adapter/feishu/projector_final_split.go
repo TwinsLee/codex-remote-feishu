@@ -15,52 +15,13 @@ type finalReplyChunk struct {
 	elements     []map[string]any
 }
 
-// Classify containers on the complete reply, retaining prefixes and fenced
-// block identity when a continuation no longer has its original list parents.
-type finalReplyUnit struct {
-	source   string
-	prefixes map[int]finalCardSourcePrefix
-	fenced   bool
-}
-
-func (unit finalReplyUnit) slice(start, end int) finalReplyUnit {
-	part := finalReplyUnit{source: unit.source[start:end]}
-	for offset, prefix := range unit.prefixes {
-		if offset >= start && offset < end && offset+prefix.Remove <= end {
-			if part.prefixes == nil {
-				part.prefixes = make(map[int]finalCardSourcePrefix)
-			}
-			part.prefixes[offset-start] = prefix
-		}
-	}
-	return part
-}
-
-func (unit finalReplyUnit) append(other finalReplyUnit) finalReplyUnit {
-	combined := finalReplyUnit{source: unit.source + other.source}
-	if len(unit.prefixes)+len(other.prefixes) > 0 {
-		combined.prefixes = make(map[int]finalCardSourcePrefix, len(unit.prefixes)+len(other.prefixes))
-		for offset, indent := range unit.prefixes {
-			combined.prefixes[offset] = indent
-		}
-		for offset, indent := range other.prefixes {
-			combined.prefixes[len(unit.source)+offset] = indent
-		}
-	}
-	return combined
-}
-
 func splitFinalReplyUnit(unit finalReplyUnit, parts []string) []finalReplyUnit {
 	units := make([]finalReplyUnit, 0, len(parts))
 	offset := 0
 	for _, part := range parts {
 		// Generic splits are contiguous source slices. Synthetic fence
 		// delimiters are constructed separately with their source metadata.
-		piece := finalReplyUnit{source: part}
-		if len(unit.prefixes) > 0 {
-			piece = unit.slice(offset, offset+len(part))
-		}
-		units = append(units, piece)
+		units = append(units, unit.slice(offset, offset+len(part)))
 		offset += len(part)
 	}
 	return units
@@ -68,19 +29,12 @@ func splitFinalReplyUnit(unit finalReplyUnit, parts []string) []finalReplyUnit {
 
 func splitFinalReplyBodies(rawBody, primaryTitle, primarySubtitle string, primaryElements []map[string]any) []finalReplyChunk {
 	rawBody = normalizeFinalCardSource(rawBody)
-	unit := finalReplyUnit{source: rawBody, prefixes: finalCardSourcePrefixes(rawBody)}
+	unit := parseFinalReplyUnit(rawBody)
 	primary := newFinalReplyChunkFromUnit(primaryTitle, primarySubtitle, unit, primaryElements)
 	if finalReplyChunkFits(primary) {
 		return []finalReplyChunk{primary}
 	}
-	remaining := make([]finalReplyUnit, 0)
-	offset := 0
-	for _, segment := range markdown.SplitFenceSegments(rawBody) {
-		part := unit.slice(offset, offset+len(segment.Text))
-		part.fenced = segment.Fenced
-		remaining = append(remaining, part)
-		offset += len(segment.Text)
-	}
+	remaining := unit.segments()
 	chunks := make([]finalReplyChunk, 0, 4)
 	first := true
 	for len(remaining) > 0 {
@@ -107,7 +61,7 @@ func splitFinalReplyBodies(rawBody, primaryTitle, primarySubtitle string, primar
 }
 
 func newFinalReplyChunk(title, subtitle, rawBody string, elements []map[string]any) finalReplyChunk {
-	unit := finalReplyUnit{source: rawBody, prefixes: finalCardSourcePrefixes(rawBody)}
+	unit := parseFinalReplyUnit(rawBody)
 	return newFinalReplyChunkFromUnit(title, subtitle, unit, elements)
 }
 
@@ -116,7 +70,7 @@ func newFinalReplyChunkFromUnit(title, subtitle string, unit finalReplyUnit, ele
 		title:        strings.TrimSpace(title),
 		subtitle:     strings.TrimSpace(subtitle),
 		sourceBody:   unit.source,
-		renderedBody: renderFinalCardMarkdownWithPrefixes(unit.source, unit.prefixes),
+		renderedBody: renderFinalCardMarkdownUnit(unit),
 		elements:     elements,
 	}
 }
@@ -288,6 +242,7 @@ func explodeFencedFinalReplyUnit(unit finalReplyUnit) []finalReplyUnit {
 			return nil
 		}
 		parts[i].fenced = true
+		parts[i].fences = []finalReplyFenceRange{{start: 0, end: len(part.source)}}
 	}
 	return parts
 }

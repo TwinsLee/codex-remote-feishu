@@ -20,25 +20,52 @@ func finalReplyCardDocument(title, subtitle, body, themeKey string, extraElement
 }
 
 func renderFinalCardMarkdown(text string) string {
-	return renderFinalCardMarkdownWithPrefixes(text, finalCardSourcePrefixes(text))
+	return renderFinalCardMarkdownUnit(parseFinalReplyUnit(text))
 }
 
-func renderFinalCardMarkdownWithPrefixes(text string, indents map[int]finalCardSourcePrefix) string {
-	text = renderFinalCardSourcePrefixes(text, indents)
-	segments := markdown.SplitFenceSegments(text)
-	if len(segments) == 0 {
-		return ""
-	}
+func renderFinalCardMarkdownUnit(unit finalReplyUnit) string {
 	var out strings.Builder
 	tableCount := 0
-	for _, segment := range segments {
-		if segment.Fenced {
-			out.WriteString(renderFinalCardFence(segment.Text))
+	segments := unit.segments()
+	for i, segment := range segments {
+		text := renderFinalCardSourcePrefixes(segment.source, segment.prefixes)
+		if segment.fenced {
+			rendered := renderFinalCardFence(text)
+			if i+1 < len(segments) {
+				// A container can end an unclosed source fence. Flattening the
+				// container must not swallow the following prose into code.
+				rendered = closeFinalCardDisplayFence(rendered)
+			}
+			out.WriteString(rendered)
 			continue
 		}
-		out.WriteString(renderFinalCardMarkdownInline(normalizeFinalCardMarkdownTables(segment.Text, &tableCount)))
+		out.WriteString(renderFinalCardMarkdownInline(normalizeFinalCardMarkdownTables(text, &tableCount)))
 	}
 	return out.String()
+}
+
+func closeFinalCardDisplayFence(text string) string {
+	openingEnd := strings.IndexByte(text, '\n')
+	if openingEnd < 0 {
+		openingEnd = len(text)
+	}
+	char, count, ok := markdown.FenceMarker(text[:openingEnd])
+	if !ok {
+		return text
+	}
+	body := strings.TrimRight(text, "\r\n")
+	lastStart := strings.LastIndexByte(body, '\n') + 1
+	if lastStart > 0 && markdown.IsClosingFence(body[lastStart:], char, count) {
+		return text
+	}
+	newline := "\n"
+	if strings.HasSuffix(text[:openingEnd], "\r") {
+		newline = "\r\n"
+	}
+	if !strings.HasSuffix(text, "\n") {
+		text += newline
+	}
+	return text + strings.Repeat(string(char), count) + newline
 }
 
 func renderFinalCardFence(text string) string {

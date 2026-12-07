@@ -170,6 +170,9 @@ func (g *LiveGateway) Apply(ctx context.Context, operations []Operation) error {
 }
 
 func (g *LiveGateway) applyOne(ctx context.Context, operation *Operation) error {
+	if operation.DeliveryUUID != "" {
+		return g.applyReliableMessage(ctx, operation)
+	}
 	switch operation.Kind {
 	case OperationSendText:
 		msgType, content, err := sendTextPayload(*operation)

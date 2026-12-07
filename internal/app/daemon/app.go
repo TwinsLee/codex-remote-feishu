@@ -127,6 +127,7 @@ type App struct {
 	upgradeStateIOMu sync.Mutex
 
 	pendingGlobalRuntimeNotices   map[string][]eventcontract.Event
+	finalDeliveries               finalDeliveryRuntime
 	runtimeNoticeFlushes          map[string]*runtimeNoticeFlush
 	recentGlobalRuntimeNotices    map[string]map[string]time.Time
 	headlessRuntime               HeadlessRuntimeConfig

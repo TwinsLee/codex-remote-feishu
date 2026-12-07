@@ -35,6 +35,10 @@ type Operation struct {
 	ChatID               string
 	MessageID            string
 	ReplyToMessageID     string
+	DeliveryUUID         string
+	FrozenMessage        *FrozenMessage
+	ExpectedAppID        string
+	ExpectedGeneration   uint64
 	EmojiType            string
 	Text                 string
 	TextMarkdown         bool

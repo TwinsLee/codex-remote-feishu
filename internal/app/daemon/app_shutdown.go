@@ -79,6 +79,7 @@ func (a *App) setGatewayRuntime(cancel context.CancelFunc, done chan struct{}) {
 func (a *App) shutdownForConsoleClose() error {
 	a.mu.Lock()
 	a.shuttingDown = true
+	a.stopFinalDeliveryWorkersLocked()
 	a.mu.Unlock()
 	handledRelayTargets, relayDrainErr := a.shutdownRelayInstancesWithTimeout(250*time.Millisecond, 25*time.Millisecond)
 	cleanupErr := a.shutdownManagedHeadless(handledRelayTargets)
@@ -117,6 +118,7 @@ func (a *App) beginShutdownNotices() []shutdownNoticeDelivery {
 	defer a.mu.Unlock()
 
 	a.shuttingDown = true
+	a.stopFinalDeliveryWorkersLocked()
 	surfaces := a.service.Surfaces()
 	deliveries := make([]shutdownNoticeDelivery, 0, len(surfaces))
 	seen := make(map[string]struct{}, len(surfaces))

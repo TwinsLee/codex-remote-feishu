@@ -201,6 +201,13 @@ func (a *App) deliverUIEventWithContext(ctx context.Context, event eventcontract
 func (a *App) deliverUIEventWithContextMode(ctx context.Context, event eventcontract.Event, appLocked bool) error {
 	event = event.Normalized()
 	event = a.enrichTemporarySessionEventLocked(event)
+	if a.reliableFinalDeliveryEnabled(event) {
+		if !appLocked {
+			a.mu.Lock()
+			defer a.mu.Unlock()
+		}
+		return a.deliverFinalUIEventLocked(ctx, event)
+	}
 	chatID := a.service.SurfaceChatID(event.SurfaceSessionID)
 	actorUserID := a.service.SurfaceActorUserID(event.SurfaceSessionID)
 	gatewayID := xutil.FirstNonEmpty(event.GatewayID, a.service.SurfaceGatewayID(event.SurfaceSessionID))
@@ -563,6 +570,9 @@ func (a *App) queueGatewayFailureNotice(event eventcontract.Event, err error) {
 	}
 	problem.Message += "请先查询当前状态确认操作结果，勿重复提交原操作。"
 	notice := orchestrator.GlobalRuntimeGatewayApplyFailureNotice(problem)
+	if a.reliableFinalDeliveryEnabled(event) {
+		notice.DeliveryDedupKey = finalDeliveryFailureNoticeKey(event)
+	}
 	a.queueGlobalRuntimeNoticeLocked(eventcontract.Event{
 		Kind:             eventcontract.KindNotice,
 		SurfaceSessionID: event.SurfaceSessionID,

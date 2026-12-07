@@ -2,7 +2,7 @@
 
 > Type: `general`
 > Updated: `2026-12-07`
-> Summary: 停服通知按保留的工作目标筛选，冻结收件快照后跨 bot 并行投递，与后台收尾共享等待预算。
+> Summary: 飞书令牌按双时钟过期并定向刷新；最终答复独立持久投递，逐段确认，目标变化时停止补投。
 > 1. visible 但 contract mismatch 的 workspace/session 仍然可见，不会再被 `/list`、`/use`、workspace recency、target picker 直接吞掉；
 > 2. 这些 mismatch 候选不会再假装“可直接接管”；
 > 3. detached `/use`、headless exact-thread restore、workspace attach、startup resume、`/mode` backend switch、`/claudeprofile`、`/codexprofile`、`/opencodeprofile` 现在都会统一先判定 `attach visible compatible / reuse managed compatible / restart managed incompatible / fresh-start matching headless / reject`，而不是各自维护平行 continuation；
@@ -196,6 +196,16 @@ Feishu 群聊 surface 之上现在还有一层 room context coordination record�
 - 按 gateway 分组投递：不同 bot 并行，同 bot 内保序；发送与 wrapper drain 同时开始，gateway 保持到投递完成或共同截止。每条通知最多等待两秒；停服从开始共用默认四秒等待预算，drain / gateway stop / headless graceful wait 不再各自累加完整超时。
 - 通知是 best-effort，缺少收件地址、截止前未能尝试、成功与失败均记录日志，不为通知失败重放业务请求。重复 `Shutdown` 不重复发送。四秒是共享等待预算，进程强制回收确认和文件/系统调用仍同步完成，不通过遗留 kill goroutine 换取硬性返回时间。
 - 此策略不改变启动恢复通知、session/workspace owner、队列、草稿、callback freshness 或显式 detach 的持久化合同。
+
+### 2.6 飞书认证与最终答复投递
+
+- 所有 `NewLarkClient` 共用一次安装的 SDK token cache；后续客户端构造不重写 SDK 全局 manager。token 的墙钟或单调时钟任一到期即失效。收到明确的 token-invalid 业务码时，只失效该请求实际使用的 bearer；拒绝墓碑防止慢请求把旧 token 写回，沿 SDK 原有两次尝试完成一次刷新，不增加业务请求重放层。认证 HTTP 请求按 endpoint 与凭据指纹合并，取消和响应 Body 分别归各等待者所有。同 AppID 跨 issuer 时禁用该 AppID 的缓存，避免串用 token；不改变配置或凭据。
+- `block.committed + Block.Final` 在配置的 daemon state dir 中建立独立、版本化的 `feishu-final-deliveries.json` 输出回执。先保存完整原答复，再做可选预览改写；只有尚未尝试发送时才能替换预览载荷。记录只保存输出与收件快照，不保存或重放 agent command。保障从回执提交开始，不承诺恢复尚未进入 daemon 回执的后端事件。
+- 原 surface 的选择、backend/profile/workspace、收件地址、bot AppID/durable generation 与实际输出 thread 分别冻结；review branch 不要求等于选中的 parent thread。发送时再次核对 bot 身份和 controller runtime generation，逐段执行固定 reply/create API、固定 payload 与 UUID；只有非空 `message_id` 才逐段落盘 ACK。reply 结果不明、明确错误或原锚点撤回均不自动切换 create，避免确认丢失导致重复发送。已 ACK 的段不重发。
+- 自动重试使用退避，从回执创建起最多 50 分钟；不依赖健康投影必须为 `connected`。进程内双时钟限制预算，观察到墙钟回拨即停止自动重试；重启只恢复仍在窗口内且原目标仍有效的输出，不启动或重选旧会话。飞书 UUID 去重范围为一小时，不能据此承诺跨任意时钟变化的无限期 exactly-once。
+- `/detach`、清空目标、`/use` 或 backend/profile/workspace 变更会停止不再匹配的待发输出。群聊其他成员仅发消息或 `/status` 不会改变原收件地址，也不会取消答复。bot identity remove/replace 在持久清理阶段确认取消旧输出，写失败阻止身份事务继续；同槽位重建同 AppID 不能复活旧记录。已经发到网络的请求无法撤回，晚到 ACK 只保存投递事实，不重建被清理的卡片 owner。
+- 成功 ACK 后仅清除这条 final 尚未投递的对应失败通知，保留其他错误与已经发出的历史告警。原有主卡 second-chance preview patch 保留；补投不会给旧按钮盖上新 lifecycle，也不补投审批、选择、进度或其他 UI 事件。
+- 待发回执最多 256 条；终态仅保留轻量去重回执，后续写入时按 2048 条 / 24 小时目标清理；state 文件限制 32 MiB。GC 不删除 inflight 回执，因此在飞记录可暂时超过清理目标。加载/持久化失败不视为送达，不覆盖损坏文件；修复后可重新加载。以上状态不占用执行队列，不阻止正常输入或改变恢复目标。
 
 ## 3. 当前状态机的五层结构与运行时 overlay
 
@@ -2022,6 +2032,8 @@ retained-offline overlay 额外规则：
 3. `/help` 这类静态目录卡、apply 终态、request prompt 终态，以及 bare `/upgrade` / `/debug` 的状态卡与 upgrade 重启后结果 notice 等仍然沿用 append-only 消息语义，不在这轮同步回包范围内；当前例外是 `/upgrade latest` 一旦进入 daemon owner-card 流，会在同一张升级卡上继续 patch 到 confirm/running/restarting。
 
 ## 8. 当前死状态审计结论
+
+最终答复投递与执行状态分离：待补投、过期、写盘失败和等待原目标恢复均不占有 turn/queue/request gate；detach/use 与身份退休不会被补投撤销。ACK 丢失、逐段失败、身份退休失败重试、在飞通知清理和 GC 竞态由 `TestFinalDelivery*`、`TestReliableMessage*` 覆盖。
 
 2026-12-04 显式候选审计：只改变托管程序选择，不增加 route、queue、输入 gate 或恢复生命周期。候选无效/超时沿用已有失败与 backoff 出口；重启准备失败仍保留原 child，移除变量后新启动恢复默认选择。无新增必须等待无期限异步事件才能退出的状态。
 

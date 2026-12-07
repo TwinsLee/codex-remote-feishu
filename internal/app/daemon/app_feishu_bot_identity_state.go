@@ -183,6 +183,9 @@ func feishuBotIdentityPendingStartedAt(record feishubotidentity.Record, fallback
 }
 
 func (a *App) purgeFeishuGatewayDurableStateLocked(gatewayID string) ([]string, error) {
+	if err := a.retireFinalDeliveriesLocked(gatewayID); err != nil {
+		return nil, err
+	}
 	resumeEntries := a.surfaceResumeRuntime.store.Entries()
 	removedSurfaceIDs := make([]string, 0)
 	for surfaceID, entry := range resumeEntries {

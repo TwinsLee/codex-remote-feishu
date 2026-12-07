@@ -326,6 +326,7 @@ func (a *App) handleActionLocked(ctx context.Context, action control.Action, opt
 	before := a.service.SurfaceSnapshot(action.SurfaceSessionID)
 	events := a.applyIngressActionLocked(action)
 	clearTargets := a.surfaceResumeClearTargetsForActionLocked(action, before, events)
+	a.cancelChangedFinalDeliveriesLocked(clearTargets)
 	// Persist detach clearing before dispatching events: daemon/agent dispatch can
 	// release the app lock and allow a recovery tick to run concurrently.
 	a.syncSurfaceResumeStateLocked(clearTargets)
@@ -953,6 +954,7 @@ func (a *App) onTick(ctx context.Context, now time.Time) {
 		HandleEvents:                       true,
 	})
 	a.maybeStartFeishuFactsRefreshLocked(now)
+	a.maybeRetryFinalDeliveriesLocked(ctx, now)
 	a.maybeScheduleCronJobsLocked(now)
 	a.reapCronExitTargetsLocked(now)
 	a.maybeShutdownExternalAccessIdleLocked(now)

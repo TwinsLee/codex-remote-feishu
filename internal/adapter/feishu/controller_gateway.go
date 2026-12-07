@@ -49,6 +49,9 @@ func (c *MultiGatewayController) Apply(ctx context.Context, operations []Operati
 	groupTargets := map[string]gatewayTargetResolution{}
 
 	for i, operation := range operations {
+		if operation.DeliveryUUID != "" && strings.TrimSpace(operation.GatewayID) == "" {
+			return fmt.Errorf("reliable message delivery requires explicit gateway id")
+		}
 		resolution := c.resolveGatewayTarget(eventcontract.TargetRef{
 			GatewayID:        operation.GatewayID,
 			SurfaceSessionID: operation.SurfaceSessionID,
@@ -57,6 +60,11 @@ func (c *MultiGatewayController) Apply(ctx context.Context, operations []Operati
 		}, gatewayTargetRequireRuntime)
 		if !resolution.ok() {
 			return resolution.errorf("gateway apply failed")
+		}
+		if operation.DeliveryUUID != "" {
+			if err := validateMessageDeliveryIdentity(operation, MessageDeliveryIdentity{AppID: resolution.AppID, Generation: resolution.Generation}, true); err != nil {
+				return err
+			}
 		}
 		grouped[resolution.GatewayID] = append(grouped[resolution.GatewayID], i)
 		groupTargets[resolution.GatewayID] = resolution
@@ -67,6 +75,11 @@ func (c *MultiGatewayController) Apply(ctx context.Context, operations []Operati
 		group := make([]Operation, 0, len(indexes))
 		messageDelivery := false
 		for _, index := range indexes {
+			if operations[index].DeliveryUUID != "" {
+				if err := validateMessageDeliveryIdentity(operations[index], MessageDeliveryIdentity{AppID: target.AppID, Generation: target.Generation}, true); err != nil {
+					return err
+				}
+			}
 			group = append(group, operations[index])
 			switch operations[index].Kind {
 			case OperationSendText, OperationSendCard, OperationUpdateCard, OperationSendImage:

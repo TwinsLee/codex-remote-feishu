@@ -2,7 +2,7 @@
 
 > Type: `general`
 > Updated: `2026-12-07`
-> Summary: 明确停服系统卡只面向保留工作目标的私聊，以冻结快照跨 bot 并行发送，保持独立 append-only。
+> Summary: 最终答复按冻结载荷和 UUID 持久投递，逐段 ACK，保留旧卡 freshness 与主卡预览补齐边界。
 
 ## 1. 文档定位
 
@@ -672,6 +672,13 @@ MCP request 卡片当前新增的可视语义：
     - 若原事件是 reply-chain（例如 final reply），attention 也跟随这张原消息 reply 到同一 anchor；若原事件本来是顶层 append（例如 request prompt、plan proposal、global runtime notice），attention 也保持顶层 append
     - mention 目标固定取当前 surface 的 `ActorUserID`；若当前 surface 没有可用 actor identity，则直接跳过 attention annotation，原事件照常投递
   - 这两类新增 reply-thread 文本当前都属于 live delivery；`ThreadReplayRecord` 仍只负责 final reply / notice replay，中途脱离 surface 时不承诺补发完整 reply-thread 文本轨迹
+- 最终答复另有 daemon 输出投递回执，和 `ThreadReplayRecord` 的离线 thread catch-up 分开：
+  - 仅处理 `block.committed + Block.Final`，在耗时预览前保存原答复；冻结最终 wire payload、reply/create lane、原收件地址、bot 身份及原 surface route。review 输出 thread 与 parent selection 分开保存。
+  - 每段使用固定 UUID；缺少非空 `message_id`、权限错误或网络结果不明均不能 ACK。逐段 ACK 后才前进，可靠 final 的 reply 不自动回退 create；普通 timeline/notice 的既有回退保持原合同。
+  - 自动补投只在 50 分钟预算和原目标有效时进行；detach/use/清空/身份退休可取消，群聊最近 actor 的变化不能取消。晚到 ACK 不重新建立旧 card owner；重启补投保留原 `daemon_lifecycle_id`，旧按钮继续按原 freshness 失效。
+  - 主卡 ACK 后保留既有 second-chance preview patch，仍只更新已 ACK 的主卡；不复制审批、选择或进度卡，不重放模型、工具或命令。清除该 final 自己尚未投递的错误通知时，只有被移除项正是当前发送队头才退休在飞 notice flush；保留无关队头的成功 ACK，不能误删或重复其他通知。
+  - 详细持久化、容量及时间边界见[远程面状态机第 2.6 节](./remote-surface-state-machine.md#26-飞书认证与最终答复投递)。飞书 [发送消息 UUID](https://open.feishu.cn/document/server-docs/im-v1/message/create) 的去重范围是一小时，不能用于无限期重试。
+
 - `/history` 复用 owner-card runtime v1 管理卡片。flow 持有卡片标识、owner、消息 ID、revision、phase 和有效期；history 业务记录保存 thread、view mode、页码和 turn。
   - 文本触发 `/history` 时先发出一张可更新的 loading 卡。卡片入口、翻页和详情回调直接确认接收，由 daemon 通过 `message.patch` 把原卡更新为 loading，再发起读取。
   - daemon 在发送 `thread.history.read` 之前登记 command ID，并记住卡片 flow ID 和查询 revision。成功或失败只会回到仍匹配的当前查询，更新同一张卡。
@@ -872,6 +879,8 @@ daemon 的通用卡片 freshness 之外，orchestrator 还按原用户、surface
 任务确认开始前的派发失败、wrapper 显式拒绝或对应的原生启动拒绝，会后台恢复原 `MessageID` 上的编辑内容供手动重试；执行开始后的失败或迟到拒绝不能恢复发送入口。其他命令失败及已因新输入、切换或过期而失效的记录不能复活草稿。回执更新失败沿用现有投递错误提示，不回滚或重复投递正文；后台重复提交保护仍独立生效。原生 `RuntimeStatus=active` 及 active 快照也会拦截旧建议，恢复 idle 不会恢复已失效记录。这些行为已有本地回归；内容来自官方动态提示词与原生 sample 结果，飞书侧只承接展示、编辑和显式发送；官方 moderation policy 命中时采样结果为空，不再展示建议，也不在飞书层补充分类或改写。核心生命周期见 [remote surface 4.19](./remote-surface-state-machine.md#419-predictions-是绑定原上下文的易失建议不是新的执行队列)。
 
 ## 7. 当前回归基线
+
+最终答复可靠投递：`TestReliableMessage*` / `TestFreezeMessageOperation*` / `TestFinalDelivery*` 覆盖固定 UUID/载荷、空 ACK、固定 API、身份栅栏、部分成功、重启恢复、目标取消、晚到 ACK、主卡预览、通知并发与持久化失败；`TestLarkClient*` / `TestLarkTokenCache*` / `TestLarkAuth*` 覆盖认证缓存与并发刷新。
 
 ### 7.1 当前关键实现文件
 

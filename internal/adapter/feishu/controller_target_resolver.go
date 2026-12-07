@@ -26,6 +26,7 @@ const (
 type gatewayTargetResolution struct {
 	Target           eventcontract.TargetRef
 	GatewayID        string
+	AppID            string
 	Worker           *gatewayWorker
 	Runtime          gatewayRuntime
 	Generation       uint64
@@ -107,6 +108,7 @@ func (c *MultiGatewayController) resolveGatewayTarget(target eventcontract.Targe
 
 	result.Worker = worker
 	result.Runtime = worker.runtime
+	result.AppID = worker.config.AppID
 	result.Generation = worker.generation
 	if requirement == gatewayTargetRequireRuntime {
 		worker.deliverySequence++

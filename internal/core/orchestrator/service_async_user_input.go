@@ -90,6 +90,7 @@ func (s *Service) presentAsyncUserInput(instanceID string, event agentproto.Even
 		pruneAsyncUserInputs(runtime, s.now())
 		return append(events, s.renderTextItem(instanceID, event.ThreadID, event.TurnID, event.ItemID, asyncUserInputTextFallback(context, questions), false)...), true
 	}
+	context = asyncUserInputContext(context, questions)
 	preview := asyncUserInputDisplayText(context, 1000)
 	if preview != context {
 		// Preserve the complete explanation through the ordinary text renderer;

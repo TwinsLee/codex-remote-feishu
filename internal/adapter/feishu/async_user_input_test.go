@@ -20,12 +20,19 @@ func TestAsyncUserInputNativeMessageCardCallbackRoundTrip(t *testing.T) {
 	const question = "待批工作任务收到修改，本期如何处理？"
 	const firstOption = "先拒绝本次修改，保留原任务待审批，待当前任务处理完毕后再重新发起修改申请。"
 	const secondOption = "本期增加待批卡更新，修改后让审批人重新确认；保留原任务的处理记录和修改原因。\n请原样保留 [说明](details.md) 与 `revision`。"
-	for _, freeText := range []bool{false, true} {
-		name := "option"
-		if freeText {
-			name = "free_text"
-		}
-		t.Run(name, func(t *testing.T) {
+	bulletedText := question + "\n- " + firstOption + "\n- " + secondOption
+	for _, tt := range []struct {
+		name     string
+		freeText bool
+		text     string
+	}{
+		{"option", false, question},
+		{"free_text", true, question},
+		{"bulleted_option", false, bulletedText},
+		{"bulleted_free_text", true, bulletedText},
+	} {
+		freeText := tt.freeText
+		t.Run(tt.name, func(t *testing.T) {
 			now := time.Date(2026, 11, 5, 12, 0, 0, 0, time.UTC)
 			svc := orchestrator.NewService(func() time.Time { return now }, orchestrator.Config{}, renderer.NewPlanner())
 			surfaceID := "feishu:app-1:user:user-1"
@@ -42,7 +49,7 @@ func TestAsyncUserInputNativeMessageCardCallbackRoundTrip(t *testing.T) {
 			native, err := json.Marshal(map[string]any{
 				"method": "item/completed",
 				"params": map[string]any{"threadId": "thread-1", "turnId": "turn-1", "item": map[string]any{
-					"id": "item-1", "type": "agentMessage", "text": question, "delivery": "async",
+					"id": "item-1", "type": "agentMessage", "text": tt.text, "delivery": "async",
 					"questions": []map[string]any{{"title": question, "options": []string{firstOption, secondOption}}},
 				}},
 			})
@@ -71,6 +78,9 @@ func TestAsyncUserInputNativeMessageCardCallbackRoundTrip(t *testing.T) {
 				}
 			}
 			questionBody := strings.Join(bodyParts, "\n")
+			if count := strings.Count(questionBody, question); count != 1 {
+				t.Errorf("question must appear once without a duplicate explanation, got %d occurrences in %q", count, questionBody)
+			}
 			if !strings.Contains(questionBody, question+"\n\n1. "+firstOption+"\n\n2. "+secondOption) {
 				t.Errorf("question body must separate the title and complete numbered options with blank lines, got %q", questionBody)
 			}
@@ -113,7 +123,7 @@ func TestAsyncUserInputNativeMessageCardCallbackRoundTrip(t *testing.T) {
 			}
 			payload := findAsyncCallbackPayload(ops[0].CardElements, freeText)
 			if payload == nil || payload["daemon_lifecycle_id"] != "life-1" {
-				t.Fatalf("missing stamped %s payload: %#v", name, ops[0].CardElements)
+				t.Fatalf("missing stamped %s payload: %#v", tt.name, ops[0].CardElements)
 			}
 			// Feishu serializes callback numbers as JSON numbers, and target data
 			// in the callback must not override the server-side question binding.
@@ -159,6 +169,17 @@ func TestAsyncUserInputNativeMessageCardCallbackRoundTrip(t *testing.T) {
 			updated := projector.ProjectEvent("chat-1", *pageEvent)
 			if len(updated) != 1 || updated[0].Kind != OperationUpdateCard || updated[0].MessageID != "om-question" {
 				t.Fatalf("expected update of same question card: %#v", updated)
+			}
+			var submittedParts []string
+			for _, element := range renderedV2BodyElements(t, updated[0]) {
+				if text := plainTextContent(element); text != "" {
+					submittedParts = append(submittedParts, text)
+				} else if content, ok := element["content"].(string); ok {
+					submittedParts = append(submittedParts, content)
+				}
+			}
+			if count := strings.Count(strings.Join(submittedParts, "\n"), question); count != 1 {
+				t.Errorf("submitted card must keep the question once, got %d occurrences", count)
 			}
 		})
 	}

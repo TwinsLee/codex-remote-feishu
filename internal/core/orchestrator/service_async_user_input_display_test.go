@@ -7,6 +7,62 @@ import (
 	"github.com/kxn/codex-remote-feishu/internal/core/state"
 )
 
+func TestAsyncUserInputOmitsOnlyFullyRepeatedContext(t *testing.T) {
+	single := []asyncUserInputQuestion{{Title: "允许切换吗？", Options: []string{"允许全部空闲后切换", "先保留候选"}}}
+	multiple := []asyncUserInputQuestion{
+		single[0],
+		{Title: "补充要求", Options: []string{"只保留缓存", "全部保留"}},
+	}
+	for _, test := range []struct {
+		name        string
+		text        string
+		questions   []asyncUserInputQuestion
+		wantContext bool
+	}{
+		{name: "title only", text: "允许切换吗？", questions: single},
+		{name: "plain options", text: "允许切换吗？\n允许全部空闲后切换\n先保留候选", questions: single},
+		{name: "bulleted options", text: "允许切换吗？\n- 允许全部空闲后切换\n- 先保留候选", questions: single},
+		{name: "surrounding whitespace and blank lines", text: " \n允许切换吗？ \n\n\t- 允许全部空闲后切换 \n- 先保留候选\t\n ", questions: single},
+		{name: "multiple titles", text: "允许切换吗？\n\n补充要求", questions: multiple},
+		{name: "multiple plain options", text: "允许切换吗？\n允许全部空闲后切换\n先保留候选\n\n补充要求\n只保留缓存\n全部保留", questions: multiple},
+		{name: "multiple bulleted options", text: "允许切换吗？\n- 允许全部空闲后切换\n- 先保留候选\n\n补充要求\n- 只保留缓存\n- 全部保留", questions: multiple},
+		{name: "separate explanation", text: "只在所有实例空闲后操作。", questions: single, wantContext: true},
+		{name: "explanation before questions", text: "请先保存工作。\n允许切换吗？\n- 允许全部空闲后切换\n- 先保留候选", questions: single, wantContext: true},
+		{name: "explanation after questions", text: "允许切换吗？\n- 允许全部空闲后切换\n- 先保留候选\n请先保存工作。", questions: single, wantContext: true},
+		{name: "only one of multiple questions", text: "允许切换吗？\n- 允许全部空闲后切换\n- 先保留候选", questions: multiple, wantContext: true},
+		{name: "missing option", text: "允许切换吗？\n- 允许全部空闲后切换", questions: single, wantContext: true},
+		{name: "different content layout", text: "允许切换吗？ 允许全部空闲后切换 先保留候选", questions: single, wantContext: true},
+		{name: "different list marker", text: "允许切换吗？\n* 允许全部空闲后切换\n* 先保留候选", questions: single, wantContext: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			svc, _ := asyncQuestionService(t)
+			event := asyncQuestionEvent("context-dedup")
+			event.Metadata["text"] = test.text
+			event.Metadata["questions"] = test.questions
+			events := svc.ApplyAgentEvent("inst-1", event)
+			page := asyncPage(t, events)
+			foundContext := false
+			for _, section := range page.BodySections {
+				if section.Label == "说明" {
+					foundContext = true
+					if test.wantContext && (len(section.Lines) != 1 || section.Lines[0] != test.text) {
+						t.Fatalf("additional explanation must remain unchanged: %#v", section)
+					}
+				}
+			}
+			if foundContext != test.wantContext {
+				t.Fatalf("explanation shown=%v, want %v; sections=%#v", foundContext, test.wantContext, page.BodySections)
+			}
+			if !containsSectionLine(page, "允许切换吗？") || !containsSectionLine(page, "允许全部空闲后切换") || !containsSectionLine(page, "先保留候选") {
+				t.Fatal("deduplication must retain the question and every option")
+			}
+			if len(page.Sections[0].Entries[0].Buttons) != 2 || page.Sections[0].Entries[0].Form == nil {
+				t.Fatal("deduplication must retain answer controls")
+			}
+		})
+	}
+}
+
 func TestAsyncUserInputOversizedQuestionsUseCompleteTextFallback(t *testing.T) {
 	for _, kind := range []string{"title", "option", "questions", "options"} {
 		t.Run(kind, func(t *testing.T) {

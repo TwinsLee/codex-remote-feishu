@@ -11,8 +11,8 @@ var embeddedShim_darwin_arm64 []byte
 
 func init() {
 	register(Asset{
-		SourceDigest: "9fa46a54bc08812358213bca0cad61fd71577fe5d3faad8d86060239d57185dc",
-		SHA256:       "09bb6c978730a7982f664148f03c1ecba1e3a6ce5a4caf3f0a492a677703502a",
+		SourceDigest: "48bc359f958f777600fd1a5d681e8d3d9af487cd6b6121f039aaa607ad99656f",
+		SHA256:       "39b414541ee0a4c3cbc4ef89525193ecea17fa59b165cebc6f56c67e20c16419",
 		Zstd:         embeddedShim_darwin_arm64,
 	})
 }

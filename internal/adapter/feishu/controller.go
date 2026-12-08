@@ -114,23 +114,36 @@ func (g *gatewayActionGate) handler(next ActionHandler) ActionHandler {
 		return next
 	}
 	return func(ctx context.Context, action control.Action) *ActionResult {
-		g.mu.Lock()
-		if g.closed {
-			g.mu.Unlock()
+		if !g.enter() {
 			return nil
 		}
-		g.active++
-		g.mu.Unlock()
-
-		defer func() {
-			g.mu.Lock()
-			g.active--
-			if g.active == 0 {
-				g.cond.Broadcast()
-			}
-			g.mu.Unlock()
-		}()
+		defer g.leave()
 		return next(ctx, action)
+	}
+}
+
+func (g *gatewayActionGate) enter() bool {
+	if g == nil {
+		return true
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.closed {
+		return false
+	}
+	g.active++
+	return true
+}
+
+func (g *gatewayActionGate) leave() {
+	if g == nil {
+		return
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.active--
+	if g.active == 0 {
+		g.cond.Broadcast()
 	}
 }
 

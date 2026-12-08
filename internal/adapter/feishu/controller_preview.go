@@ -57,13 +57,29 @@ func (c *MultiGatewayController) SetWebPreviewPublisher(publisher previewpkg.Web
 }
 
 func (c *MultiGatewayController) ServeWebPreview(w http.ResponseWriter, r *http.Request, scopePublicID, previewID string, download bool) bool {
+	type previewTarget struct {
+		previewer previewpkg.WebPreviewRouteService
+		gate      *gatewayActionGate
+	}
 	c.mu.RLock()
-	defer c.mu.RUnlock()
+	previewers := make([]previewTarget, 0, len(c.workers))
 	for _, worker := range c.workers {
-		if worker == nil || worker.previewer == nil {
+		if worker == nil || worker.previewer == nil || !worker.actionGate.enter() {
 			continue
 		}
-		if worker.previewer.ServeWebPreview(w, r, scopePublicID, previewID, download) {
+		previewers = append(previewers, previewTarget{previewer: worker.previewer, gate: worker.actionGate})
+	}
+	c.mu.RUnlock()
+	defer func() {
+		for _, previewer := range previewers {
+			previewer.gate.leave()
+		}
+	}()
+
+	// Retirement drains these admissions before replacing the preview cache owner.
+	// Preview I/O and response writes must not hold the controller lock.
+	for _, previewer := range previewers {
+		if previewer.previewer.ServeWebPreview(w, r, scopePublicID, previewID, download) {
 			return true
 		}
 	}

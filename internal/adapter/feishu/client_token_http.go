@@ -72,10 +72,12 @@ type larkAuthKey struct {
 }
 
 type larkAuthFlight struct {
-	done chan struct{}
-	resp *http.Response
-	body []byte
-	err  error
+	done    chan struct{}
+	cancel  context.CancelFunc
+	waiters int // guarded by larkAuthFlights.mu
+	resp    *http.Response
+	body    []byte
+	err     error
 }
 
 type larkAuthFlights struct {
@@ -89,23 +91,34 @@ func (g *larkAuthFlights) do(req *http.Request, base larkcore.HttpClient, timeou
 		return nil, err
 	}
 	_ = req.Body.Close()
+	if err := req.Context().Err(); err != nil {
+		return nil, err
+	}
 	key := larkAuthKey{normalizeLarkEndpoint(req.URL.String()), sha256.Sum256(body)}
 	g.mu.Lock()
+	// Cancellation can happen while this caller waits for admission.
+	if err := req.Context().Err(); err != nil {
+		g.mu.Unlock()
+		return nil, err
+	}
 	flight, ok := g.active[key]
 	if !ok {
 		flight = &larkAuthFlight{done: make(chan struct{})}
 		g.active[key] = flight
-		// One waiter's cancellation must not cancel another waiter's fetch.
-		// The detached request remains bounded even with a custom HTTP client.
+		// Callers share the fetch while at least one is still waiting. A single
+		// cancellation must not abort it for the remaining callers.
 		if timeout <= 0 || timeout > defaultLarkRequestTimeout {
 			timeout = defaultLarkRequestTimeout
 		}
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(req.Context()), timeout)
+		flight.cancel = cancel
 		fetch := req.Clone(ctx)
 		fetch.Body = io.NopCloser(bytes.NewReader(body))
 		go g.fetch(key, flight, fetch, base, cancel)
 	}
+	flight.waiters++
 	g.mu.Unlock()
+	defer g.release(key, flight)
 	select {
 	case <-req.Context().Done():
 		return nil, req.Context().Err()
@@ -122,6 +135,21 @@ func (g *larkAuthFlights) do(req *http.Request, base larkcore.HttpClient, timeou
 	}
 }
 
+func (g *larkAuthFlights) release(key larkAuthKey, flight *larkAuthFlight) {
+	g.mu.Lock()
+	flight.waiters--
+	retire := flight.waiters == 0 && g.active[key] == flight
+	if retire {
+		// Retire before canceling: new callers must not join an abandoned fetch,
+		// even if its transport takes time to notice cancellation.
+		delete(g.active, key)
+	}
+	g.mu.Unlock()
+	if retire {
+		flight.cancel()
+	}
+}
+
 func (g *larkAuthFlights) fetch(key larkAuthKey, flight *larkAuthFlight, req *http.Request, base larkcore.HttpClient, cancel context.CancelFunc) {
 	defer cancel()
 	flight.resp, flight.err = base.Do(req)
@@ -130,7 +158,10 @@ func (g *larkAuthFlights) fetch(key larkAuthKey, flight *larkAuthFlight, req *ht
 		_ = flight.resp.Body.Close()
 	}
 	g.mu.Lock()
-	delete(g.active, key)
+	// A retired fetch can finish after a new fetch for the same key starts.
+	if g.active[key] == flight {
+		delete(g.active, key)
+	}
 	close(flight.done)
 	g.mu.Unlock()
 }

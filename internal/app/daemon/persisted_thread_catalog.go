@@ -54,6 +54,13 @@ func (c *daemonPersistedThreadCatalog) ExplicitThreadNames(threadIDs []string) (
 	return c.codex.ExplicitThreadNames(threadIDs)
 }
 
+func (c *daemonPersistedThreadCatalog) CodexThreadServiceTier(threadID string) string {
+	if c == nil || c.codex == nil {
+		return ""
+	}
+	return c.codex.CodexThreadServiceTier(threadID)
+}
+
 func (c *daemonPersistedThreadCatalog) RecentThreadsForBackend(backend agentproto.Backend, limit int) ([]state.ThreadRecord, error) {
 	switch agentproto.NormalizeBackend(backend) {
 	case agentproto.BackendClaude:

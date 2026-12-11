@@ -442,6 +442,11 @@ func (t *Translator) ObserveServer(raw []byte) (result Result, err error) {
 		if problem == nil {
 			return Result{}, nil
 		}
+		if problem.Retryable && lookupBool(message, "params", "modelCapacityRetry", "presentationOnly") {
+			// Extra capacity notifications only update progress. They cannot
+			// replace a terminal diagnosis or make an interrupted turn retryable.
+			return t.observeReconnectProgress(message, *problem), nil
+		}
 		if problem.TurnID != "" {
 			t.pendingTurnProblems[problem.TurnID] = *problem
 			if t.threadListRefreshActive() {
@@ -982,18 +987,6 @@ func extractTurnPlanSnapshot(message map[string]any) *agentproto.TurnPlanSnapsho
 }
 
 func lookupBool(message map[string]any, path ...string) bool {
-	current := any(message)
-	for _, segment := range path {
-		m, ok := current.(map[string]any)
-		if !ok {
-			return false
-		}
-		next, exists := m[segment]
-		if !exists {
-			return false
-		}
-		current = next
-	}
-	value, ok := current.(bool)
-	return ok && value
+	value, _ := lookupAny(message, path...).(bool)
+	return value
 }

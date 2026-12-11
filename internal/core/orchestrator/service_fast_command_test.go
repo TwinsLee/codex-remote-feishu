@@ -1,6 +1,7 @@
 package orchestrator
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -9,6 +10,70 @@ import (
 	"github.com/kxn/codex-remote-feishu/internal/core/frontstagecontract"
 	"github.com/kxn/codex-remote-feishu/internal/core/state"
 )
+
+type testCodexTierCatalog struct {
+	fakePersistedThreadCatalog
+	reads []string
+}
+
+func (c *testCodexTierCatalog) CodexThreadServiceTier(threadID string) string {
+	c.reads = append(c.reads, threadID)
+	return map[string]string{"fast-thread": "fast", "standard-thread": "default"}[threadID]
+}
+
+func TestRestoredCodexThreadSpeedIsReadableBeforeFirstPrompt(t *testing.T) {
+	now := time.Now()
+	s := newServiceForTest(&now)
+	catalog := &testCodexTierCatalog{}
+	s.SetPersistedThreadCatalog(catalog)
+	inst := threadLifecycleInstance()
+	inst.Threads["fast-thread"] = &state.ThreadRecord{ThreadID: "fast-thread"}
+	inst.Threads["hidden-thread"] = &state.ThreadRecord{ThreadID: "hidden-thread", Archived: true}
+	s.UpsertInstance(inst)
+	action := control.Action{Kind: control.ActionStatus, SurfaceSessionID: "surface-1", ChatID: "chat-1", ActorUserID: "user-1"}
+	surface := s.ensureSurface(action)
+	surface.Backend = agentproto.BackendCodex
+	surface.AttachedInstanceID = inst.InstanceID
+
+	check := func(threadID, tier string) {
+		t.Helper()
+		surface.SelectedThreadID = threadID
+		for _, event := range s.ApplySurfaceAction(action) {
+			if event.Snapshot != nil {
+				if got := event.Snapshot.Attachment.CodexServiceTier; got != tier {
+					t.Fatalf("/status speed for %s = %q, want %q", threadID, got, tier)
+				}
+				return
+			}
+		}
+		t.Fatal("/status did not return a snapshot")
+	}
+	check("fast-thread", "fast")
+	fast := action
+	fast.Kind, fast.Text = control.ActionFastCommand, "/fast"
+	page := findPageEvent(s.ApplySurfaceAction(fast))
+	if page == nil || !strings.Contains(strings.Join(page.BodySections[0].Lines, "\n"), "当前档位：Fast") {
+		t.Fatalf("/fast did not show the same saved tier: %#v", page)
+	}
+	item := &state.QueueItemRecord{
+		SourceKind:         state.QueueItemSourceUser,
+		FrozenDispatchPlan: agentproto.DefaultPromptDispatchPlanForExecutionThread("fast-thread"),
+	}
+	if got := s.promptSendCommandFromQueueItem(surface, item, "user-1", "msg").Overrides.ServiceTier; got != "" {
+		t.Fatalf("display fallback changed the next model request: %q", got)
+	}
+	check("standard-thread", "default")
+	check("missing-thread", "")
+	check("hidden-thread", "")
+	s.ApplyAgentEvent(inst.InstanceID, agentproto.Event{
+		Kind: agentproto.EventThreadSettingsUpdated, ThreadID: "fast-thread",
+		ThreadSettings: &agentproto.ThreadSettingsUpdate{ThreadID: "fast-thread", ServiceTier: "default"},
+	})
+	check("fast-thread", "default")
+	if got := strings.Join(catalog.reads, ","); got != "fast-thread,fast-thread,standard-thread,missing-thread" {
+		t.Fatalf("unexpected fallback lookups: %s", got)
+	}
+}
 
 func TestFastCommandChangesNextTurnForOnlyTheSelectedThread(t *testing.T) {
 	now := time.Now()

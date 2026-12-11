@@ -220,3 +220,74 @@ func TestReconnectProgressClosesBeforeTextAndNoticeBoundaries(t *testing.T) {
 		})
 	}
 }
+
+func TestCodexModelCapacityRetryUpdatesExistingFeishuProgress(t *testing.T) {
+	now := time.Date(2026, 12, 9, 15, 18, 34, 0, time.FixedZone("local", 8*60*60))
+	svc := newServiceForTest(&now)
+	surface := setupAutoWhipSurface(t, svc)
+	surface.Verbosity = state.SurfaceVerbosityNormal
+	startRemoteTurnForAutoWhipTest(t, svc, "msg-1", "继续任务", "turn-1")
+	svc.ApplySurfaceAction(control.Action{Kind: control.ActionTextMessage, SurfaceSessionID: "surface-1", MessageID: "msg-2", Text: "后续任务"})
+	executionState := func() []byte {
+		snapshot, err := json.Marshal([]any{surface.ActiveQueueItemID, surface.QueuedQueueItemIDs, surface.QueueItems, surface.DispatchMode, svc.activeRemoteBinding("inst-1", "turn-1")})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return snapshot
+	}
+	before := executionState()
+	tr := codex.NewTranslator("inst-1")
+	projector := feishu.NewProjector()
+
+	for index, example := range []struct {
+		metadata string
+		want     string
+	}{
+		{metadata: `{"retryAtUnixMs":1796801054000,"presentationOnly":true}`, want: "模型满载，预计 15:24:14 重试"},
+		{metadata: `{}`, want: "模型满载，正在等待重试"},
+	} {
+		frame := `{"method":"error","params":{"error":{"message":"Reconnecting... 1/5","additionalDetails":"private provider detail"},"willRetry":true,"threadId":"thread-1","turnId":"turn-1","modelCapacityRetry":` + example.metadata + `}}`
+		observed, err := tr.ObserveServer([]byte(frame))
+		if err != nil || observed.Suppress || len(observed.Events) != 1 {
+			t.Fatalf("missing capacity progress event: %#v, %v", observed, err)
+		}
+		payload, err := json.Marshal(observed.Events[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		var notice agentproto.Event
+		if err := json.Unmarshal(payload, &notice); err != nil {
+			t.Fatal(err)
+		}
+		events := svc.ApplyAgentEvent("inst-1", notice)
+		if len(events) != 1 || events[0].ExecCommandProgress == nil || events[0].SourceMessageID != "msg-1" {
+			t.Fatalf("expected one progress event for the active turn: %#v", events)
+		}
+		if timeline := events[0].ExecCommandProgress.Timeline; len(timeline) != 1 || timeline[0].Summary != example.want {
+			t.Fatalf("unexpected capacity retry progress: %#v", timeline)
+		}
+		ops := projector.ProjectEvent("chat-1", events[0])
+		if len(ops) != 1 || !strings.Contains(ops[0].CardBody, example.want) || strings.Contains(ops[0].CardBody, "private provider detail") {
+			t.Fatalf("capacity retry did not reach the Feishu card safely: %#v", ops)
+		}
+		if index == 0 {
+			svc.RecordExecCommandProgressSegment("surface-1", "thread-1", "turn-1", "", "om-progress")
+		} else if ops[0].Kind != feishu.OperationUpdateCard || ops[0].MessageID != "om-progress" {
+			t.Fatalf("retry should update the same progress card: %#v", ops)
+		}
+		if duplicate := svc.ApplyAgentEvent("inst-1", observed.Events[0]); len(duplicate) != 0 {
+			t.Fatalf("duplicate retry refreshed the card: %#v", duplicate)
+		}
+		if !reflect.DeepEqual(before, executionState()) {
+			t.Fatal("capacity retry modified the active task or queue")
+		}
+	}
+
+	events := svc.ApplyAgentEvent("inst-1", agentproto.Event{Kind: agentproto.EventItemDelta, ThreadID: "thread-1", TurnID: "turn-1", ItemKind: "agent_message", ItemID: "reply-1", Delta: "继续处理"})
+	if len(events) == 0 || events[0].ExecCommandProgress == nil {
+		t.Fatalf("capacity progress did not close before model output: %#v", events)
+	}
+	if entry := events[0].ExecCommandProgress.Timeline[0]; entry.Status != "completed" || entry.Summary != "已收到模型输出" {
+		t.Fatalf("stale retry progress remained after model output: %#v", entry)
+	}
+}

@@ -24,3 +24,9 @@ type BackendAwarePersistedThreadCatalog interface {
 type ExplicitThreadNameCatalog interface {
 	ExplicitThreadNames(threadIDs []string) (map[string]string, error)
 }
+
+// CodexThreadServiceTierCatalog reads the last saved tier for one Codex thread.
+// An empty result means the tier could not be determined.
+type CodexThreadServiceTierCatalog interface {
+	CodexThreadServiceTier(threadID string) string
+}

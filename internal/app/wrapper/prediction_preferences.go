@@ -6,15 +6,30 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
+	"modernc.org/sqlite"
 )
 
 const desktopPredictionSetting = "composer-predictions-enabled"
+
+// These diagnostic strings are independent of the settings contents and paths.
+type predictionPreferenceReadError string
+
+func (e predictionPreferenceReadError) Error() string { return string(e) }
+
+const errPredictionPreferencePrincipalMismatch = predictionPreferenceReadError("desktop prediction settings belong to another principal")
+
+func isPredictionPreferenceReadFailure(err error) bool {
+	return err != nil && !errors.Is(err, errPredictionPreferencePrincipalMismatch)
+}
 
 type predictionDesktopPreferences struct {
 	owner  *bool
@@ -31,9 +46,6 @@ func (p predictionPreferenceState) allows(pref predictionDesktopPreferences) boo
 	if pref.owner != nil {
 		return *pref.owner
 	}
-	if p.requireOwner {
-		return false // A known owner value disappeared and we did not read its fallback.
-	}
 	if p.configured != nil {
 		return *p.configured
 	}
@@ -46,6 +58,7 @@ func (p predictionPreferenceState) allows(pref predictionDesktopPreferences) boo
 func (r *codexBackendRuntime) predictionPreferencesForJob(job *predictionJob, identity predictionIdentity) (*predictionPreferenceState, bool) {
 	preferences, err := r.predictions.desktopPreferences(job.ctx, identity)
 	if err != nil {
+		logPredictionPreferenceReadError(job.ctx, "preparing sample", err)
 		return nil, false
 	}
 	state := &predictionPreferenceState{principal: identity}
@@ -69,12 +82,16 @@ func (r *codexBackendRuntime) predictionPreferencesForJob(job *predictionJob, id
 	return state, state.allows(preferences)
 }
 
-func (r *codexBackendRuntime) desktopPredictionAllowed(ctx context.Context, state *predictionPreferenceState) bool {
+func (r *codexBackendRuntime) desktopPredictionAllowed(ctx context.Context, state *predictionPreferenceState) (bool, error) {
 	if state == nil {
-		return true
+		return true, nil
 	}
 	preferences, err := r.predictions.desktopPreferences(ctx, state.principal)
-	return err == nil && state.allows(preferences)
+	if err == nil && state.requireOwner && preferences.owner == nil {
+		// A known owner value disappeared and we did not read its fallback.
+		err = predictionPreferenceReadError("owner-specific desktop prediction setting is unavailable")
+	}
+	return err == nil && state.allows(preferences), err
 }
 
 type predictionPreferenceWatch struct {
@@ -96,14 +113,29 @@ func (r *codexBackendRuntime) watchPredictionPreferenceLocked(relayCtx context.C
 	go func() {
 		ticker := time.NewTicker(time.Second)
 		defer ticker.Stop()
+		retryPending := false
 		for {
 			select {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
 			}
-			if !watch.invalidated && r.desktopPredictionAllowed(ctx, preference) {
-				continue
+			var readErr error
+			if !watch.invalidated {
+				allowed, err := r.desktopPredictionAllowed(ctx, preference)
+				if ctx.Err() != nil {
+					return
+				}
+				if allowed {
+					retryPending = false
+					continue
+				}
+				if isPredictionPreferenceReadFailure(err) && !retryPending {
+					logPredictionPreferenceReadError(ctx, "watching setting, retrying on next poll", err)
+					retryPending = true
+					continue
+				}
+				readErr = err
 			}
 			r.mu.Lock()
 			if r.predictions.preferenceWatch != watch || ctx.Err() != nil {
@@ -111,6 +143,7 @@ func (r *codexBackendRuntime) watchPredictionPreferenceLocked(relayCtx context.C
 				return
 			}
 			if !watch.invalidated {
+				logPredictionPreferenceInvalidation(ctx, readErr)
 				r.cancelPredictionJobsLocked()
 				watch.invalidated = true
 			}
@@ -161,10 +194,6 @@ func predictionHasSuggestion(event agentproto.Event) bool {
 	return event.Prediction != nil && event.Prediction.Suggestion != ""
 }
 
-func (r *codexBackendRuntime) predictionResultAllowedLocked(job *predictionJob, event agentproto.Event) bool {
-	return !predictionHasSuggestion(event) || r.desktopPredictionAllowed(job.ctx, job.preference)
-}
-
 func (r *codexBackendRuntime) invalidatePredictionPreferenceLocked() agentproto.Event {
 	r.cancelPredictionJobsLocked()
 	r.stopPredictionPreferenceWatchLocked()
@@ -175,6 +204,48 @@ func predictionPreferenceInvalidated() agentproto.Event {
 	return agentproto.Event{Kind: agentproto.EventThreadPredictionInvalidated}
 }
 
+func logPredictionPreferenceInvalidation(ctx context.Context, err error) {
+	if err == nil {
+		if ctx.Err() == nil {
+			log.Print("wrapper: invalidating prediction suggestion because the desktop prediction setting is off")
+		}
+		return
+	}
+	logPredictionPreferenceReadError(ctx, "invalidating suggestion after preference check", err)
+}
+
+func logPredictionPreferenceReadError(ctx context.Context, operation string, err error) {
+	if err == nil || ctx.Err() != nil {
+		return
+	}
+	var inspectionErr predictionPreferenceReadError
+	var sqliteErr *sqlite.Error
+	var errno syscall.Errno
+	var syntaxErr *json.SyntaxError
+	var typeErr *json.UnmarshalTypeError
+	var cause string
+	switch {
+	case errors.As(err, &inspectionErr):
+		cause = inspectionErr.Error()
+	case errors.As(err, &sqliteErr):
+		code := sqliteErr.Code()
+		description := sqlite.ErrorCodeString[code]
+		if description == "" {
+			description = sqlite.ErrorCodeString[code&0xff]
+		}
+		cause = fmt.Sprintf("SQLite code %d (%s)", code, description)
+	case errors.As(err, &errno):
+		cause = errno.Error()
+	case errors.As(err, &syntaxErr):
+		cause = fmt.Sprintf("invalid desktop prediction settings JSON at byte %d", syntaxErr.Offset)
+	case errors.As(err, &typeErr):
+		cause = fmt.Sprintf("unexpected desktop prediction settings JSON type at byte %d", typeErr.Offset)
+	default:
+		cause = fmt.Sprintf("desktop prediction settings read failed (%T)", err)
+	}
+	log.Printf("wrapper: prediction preference check (%s): %s", operation, cause)
+}
+
 func readPredictionDesktopPreferences(ctx context.Context, principal predictionIdentity) (predictionDesktopPreferences, error) {
 	if err := ctx.Err(); err != nil {
 		return predictionDesktopPreferences{}, err
@@ -183,7 +254,7 @@ func readPredictionDesktopPreferences(ctx context.Context, principal predictionI
 	if codexHome == "" {
 		home, err := os.UserHomeDir()
 		if err != nil {
-			return predictionDesktopPreferences{}, err
+			return predictionDesktopPreferences{}, predictionPreferenceReadError("cannot resolve desktop settings directory")
 		}
 		codexHome = filepath.Join(home, ".codex")
 	}
@@ -214,8 +285,11 @@ func readPredictionDesktopPreferencesAt(codexHome string, principal predictionId
 	}
 	if marker := state["electron-renderer-content-owner"]; len(marker) != 0 && string(marker) != "null" {
 		var activeOwner string
-		if json.Unmarshal(marker, &activeOwner) != nil || activeOwner != predictionDesktopOwner(principal) {
-			return predictionDesktopPreferences{}, errors.New("desktop prediction settings belong to another principal")
+		if err := json.Unmarshal(marker, &activeOwner); err != nil {
+			return predictionDesktopPreferences{}, err
+		}
+		if activeOwner != predictionDesktopOwner(principal) {
+			return predictionDesktopPreferences{}, errPredictionPreferencePrincipalMismatch
 		}
 		if raw := state["electron-owner-atoms:"+activeOwner]; len(raw) != 0 {
 			var atoms map[string]json.RawMessage

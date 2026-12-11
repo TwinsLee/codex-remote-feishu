@@ -12,7 +12,7 @@ func (s *Service) recordProtocolNotice(instanceID string, event agentproto.Event
 	if notice == nil {
 		return nil
 	}
-	if notice.Method == "error" && notice.Kind == "model_reconnect" {
+	if notice.Method == "error" && (notice.Kind == "model_reconnect" || notice.Kind == "model_capacity_retry") {
 		return s.projectModelReconnectProgress(instanceID, *notice)
 	}
 	inst := s.root.Instances[instanceID]

@@ -87,6 +87,9 @@ func codexModelOffersFast(entry agentproto.ModelCatalogEntry) bool {
 
 func (s *Service) fastPageEvent(surface *state.SurfaceConsoleRecord, inst *state.InstanceRecord, status string) eventcontract.Event {
 	current, pending := snapshotCodexServiceTiers(surface, inst)
+	if current == "" {
+		current = s.savedCodexServiceTier(surface, inst)
+	}
 	lines := []string{"当前档位：" + control.CodexServiceTierLabel(current)}
 	if pending != "" && pending != current {
 		lines = append(lines, "下条消息："+control.CodexServiceTierLabel(pending))
@@ -122,10 +125,20 @@ func snapshotCodexServiceTiers(surface *state.SurfaceConsoleRecord, inst *state.
 	if inst == nil || state.EffectiveInstanceBackend(inst) != agentproto.BackendCodex || surface.SelectedThreadID == "" {
 		return "", ""
 	}
-	if thread := inst.Threads[surface.SelectedThreadID]; thread != nil && thread.ThreadSettings != nil {
+	if thread := inst.Threads[surface.SelectedThreadID]; ordinaryThreadVisible(thread) && thread.ThreadSettings != nil {
 		current = thread.ThreadSettings.ServiceTier
 	}
 	return current, pendingCodexServiceTier(surface, inst.InstanceID, surface.SelectedThreadID)
+}
+
+func (s *Service) savedCodexServiceTier(surface *state.SurfaceConsoleRecord, inst *state.InstanceRecord) string {
+	if inst == nil || state.EffectiveInstanceBackend(inst) != agentproto.BackendCodex || surface.SelectedThreadID == "" {
+		return ""
+	}
+	if thread := inst.Threads[surface.SelectedThreadID]; thread != nil && !ordinaryThreadVisible(thread) {
+		return ""
+	}
+	return s.catalog.codexThreadServiceTier(surface.SelectedThreadID)
 }
 
 func pendingCodexServiceTier(surface *state.SurfaceConsoleRecord, instanceID, threadID string) string {

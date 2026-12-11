@@ -8,6 +8,14 @@ import (
 	"github.com/kxn/codex-remote-feishu/internal/core/state"
 )
 
+func (s *Service) buildStatusSnapshot(surface *state.SurfaceConsoleRecord) *control.Snapshot {
+	snapshot := s.buildSnapshot(surface)
+	if snapshot.Attachment.CodexServiceTier == "" {
+		snapshot.Attachment.CodexServiceTier = s.savedCodexServiceTier(surface, s.root.Instances[surface.AttachedInstanceID])
+	}
+	return snapshot
+}
+
 func (s *Service) buildSnapshot(surface *state.SurfaceConsoleRecord) *control.Snapshot {
 	workspaceKey := s.surfaceCurrentWorkspaceKey(surface)
 	snapshot := &control.Snapshot{

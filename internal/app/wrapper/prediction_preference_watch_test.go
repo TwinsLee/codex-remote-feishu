@@ -3,6 +3,7 @@ package wrapper
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -82,6 +83,7 @@ func TestPredictionDesktopWatchKeepsPublishedCandidateAfterNewSampleFails(t *tes
 }
 
 func TestPredictionDesktopWatchOwnerOffOverridesNativeFallback(t *testing.T) {
+	logs := capturePredictionPreferenceLogs(t)
 	runtime, frames, _ := predictionTimeoutFixture(t)
 	var ownerDisabled atomic.Bool
 	runtime.predictions.desktopPreferences = func(context.Context, predictionIdentity) (predictionDesktopPreferences, error) {
@@ -111,6 +113,9 @@ func TestPredictionDesktopWatchOwnerOffOverridesNativeFallback(t *testing.T) {
 	result, err := runtime.ObserveServer(reply)
 	if err != nil || len(result.Events) != 1 || result.Events[0].Kind != agentproto.EventThreadPredictionInvalidated {
 		t.Fatalf("explicit owner opt-out did not override native fallback: %#v, %v", result.Events, err)
+	}
+	if got := logs.String(); !strings.Contains(got, "desktop prediction setting is off") {
+		t.Fatalf("sample revocation reason missing from wrapper log: %q", got)
 	}
 }
 

@@ -1,8 +1,8 @@
 # Feishu 卡片 UI 状态机
 
 > Type: `general`
-> Updated: `2026-12-07`
-> Summary: 异步问题卡省略与完整题目或选项列表重复的说明，保留额外说明及原有交互边界。
+> Updated: `2026-12-10`
+> Summary: 恢复会话后，状态卡与速度档位卡可显示 Codex 最近保存的档位。
 
 ## 1. 文档定位
 
@@ -146,7 +146,7 @@ Goal 当前的回显约束：
 | bare `/compact` | `mixed` | 文本入口当前会先由 orchestrator 建立 compact owner-card flow，并 append 一张 patchable direct-command card；若入口来自 stamped `/menu current_work` 卡，则当前菜单卡会直接被绑定成 compact owner card。dispatching / running / completed / failed 都继续 patch 同一张卡。被动 compact completion 不复用这条前台 owner card；quiet 静默，normal/verbose 则继续并入共享过程卡 |
 | bare `/bendtomywill` / stamped `/menu common_tools -> /bendtomywill` | `mixed` | 文本或菜单入口当前都先走 daemon-side patch flow runtime：打开时会读取当前 attached thread 的 latest completed assistant turn 预览，并命中 refusal / placeholder 候选后生成一张 `request_user_input` 风格的多题 patch 卡。逐题回答时同一张卡会按 `request_revision` inline replace；全部题目完成后当前卡会切到 patchable progress page，随后 success / failure / rollback 结果继续 patch 同一张卡。若首卡还没有 `message_id`，runtime 会先用 `TrackingKey=flow_id` append，再在 gateway 分配 `message_id` 后回写；最近一次回滚按钮则通过 `page_action(ActionTurnPatchRollback, patch_id)` 继续收口到同一张卡。旧卡、他人点击、busy / VS Code / detached 拒绝，以及候选点不存在等路径，若入口来自 stamped 当前卡，会优先走 page-result replacement 收口，否则继续 append-only notice |
 | stamped `/menu maintenance -> /help` / `/status` | `launcher -> terminal` | 点击后 daemon 会把 handler 的首个结果卡（帮助目录或 snapshot 状态卡）直接 `ReplaceCurrentCard`，同时把 `command_menu` launcher flow 标记为 terminal/已退出。纯文本 `/help` / `/status` 仍保持 append-only。Snapshot 若表示 detached Feishu 群 surface 只有 room workspace binding、没有 attached runtime 或 pending headless，状态卡显示“群绑定目录”和“解除群绑定：/workspace detach”，不再把该目录投影成“当前目录” |
-| `/fast` / `/fast on` / `/fast off` | `mixed` | 文字命令追加速度档位卡，按钮复用带 catalog provenance 的 `page_action`，按原 `threadId` 和 `instanceId` 校验后原位更新；目标变化时提示重新打开。状态卡显示完整会话 ID，并将下一条飞书消息的速度放在模型、推理和权限的同一行。待切换时显示目标档位，未读取档位时显示「速度 未确认」。速度档位卡仍显示当前档位和待切换值。 |
+| `/fast` / `/fast on` / `/fast off` | `mixed` | 文字命令追加速度档位卡，按钮复用带 catalog provenance 的 `page_action`，按原 `threadId` 和 `instanceId` 校验后原位更新；目标变化时提示重新打开。状态卡显示完整会话 ID，并将下一条飞书消息的速度放在模型、推理和权限的同一行。待切换时显示目标档位。恢复会话后，原生档位尚未上报时显示该会话最近保存的档位，仍无档位可读时显示「速度 未确认」。速度档位卡同时显示当前档位和待切换值。 |
 | bare `/admin` / stamped `/menu maintenance -> /admin` | `launcher -> owner` | bare `/admin` 当前会直接打开系统管理根页；若从菜单 handoff 进入，则当前菜单卡会同位替成 `/admin` 根页，并通过 breadcrumb/related button 保留 `返回菜单`。该根页当前显式暴露 `管理页`、`网络模式` 两条入口，并只在 Linux/macOS 暴露 `自动启动`；`/admin web`、`/admin network` 与 `/admin autostart...` 的继续执行则分别进入 daemon command 路径。Windows 下 `/admin autostart` 不会在根页显示，但用户手动输入时仍会收到 unsupported/状态反馈，而不是静默吞掉 |
 | stamped `/menu 首页 -> 工作会话` 与后续 `/workspace` / `/workspace new` / `/workspace list` / `/workspace new dir` / `/workspace new git` / `/workspace new worktree` | `launcher -> owner` | `codex headless` 下从菜单首页点 `工作会话` 会先把原菜单卡替成 bare `/workspace` 父页；该父页当前直接显示 `切换 / 从目录新建 / 从 GIT URL 新建 / 从 Worktree 新建 / 解除接管`，`/workspace new` 子页也继续保留三条新建入口。workspace page owner runtime 现在会显式记录 handoff 来源卡的 `message_id` 与 `from_menu`，而 target-picker owner runtime 会继续保存一份结构化父页 back payload；因此从这些父页继续进入目录/Git/worktree 业务卡时，子卡 footer 的 `返回上一层` 会稳定回到父页或菜单，不再依赖命令字符串重放或退化到内部 no-op。该路径当前通过显式 `launcher -> owner` handoff 进入业务卡，不再依赖旧 `MenuFlow` 长驻语义。旧 alias `/list` / `/use` / `/useall` 直接输入时也会落到相同业务卡，但不再作为菜单主展示 |
 | stamped `/menu current_work|switch_target -> /stop` / `/new` / `/follow` / `/workspace detach` | `launcher -> terminal` | 点击后 daemon 会把 handler 返回的首个 notice / thread-selection 结果卡直接作为 `ReplaceCurrentCard`，并抑制重复终态 append。菜单 launcher flow 在 handoff 后立即退出，不再保留“半菜单半业务”活跃态 |
@@ -749,7 +749,7 @@ MCP request 卡片当前新增的可视语义：
   - `dynamic_tool_call` 会按 `tool + 参数` 的形式进入同一张卡；仅当前末尾连续出现同名 tool 时复用同一行并按首次出现顺序追加参数（例如 `fetch:first` -> `fetch:first second`）；失败态会在该组全部结束后落定
   - `file_change` 现在会以“修改 + 文件路径 + 绿色/红色 `+/-` 行数统计”的形式进入同一张卡；quiet 保持静默，normal 就会显示这一层文件行，verbose 则会在该文件行下面继续内联一个 diff fenced code block。这里仍是过程观察，不承担 final summary / authoritative diff 的最终审阅语义
   - `context_compaction` 不再单独 append 一张 notice 卡；attached surface 命中 normal / verbose 时，会以 `整理：上下文已整理。` 单行并入共享过程卡
-  - `model_reconnect` 仅消费 Codex 明确声明会重试的 `Reconnecting` 通知：当前活动 remote turn 的 normal / verbose / chatty 显示“模型连接：正在重连模型”及原生尝试进度，quiet 静默。多次尝试复用同一行和既有 active segment，完全相同的通知不重复更新；不展示连接失败的详细地址，不新增错误卡或 callback。该 turn 的模型输出到达后改成“已收到模型输出”，turn 结束时改成“本轮已结束”，不留下仍在重连的活动行；工具 stdout 不作为连接恢复证据。
+  - `model_reconnect` 过程行消费 Codex 明确声明会重试的通知。当前活动 remote turn 的 normal / verbose / chatty 显示“正在重连模型”及原生尝试进度，quiet 静默。Codex 明确报告满载时，同一行显示“模型满载，正在等待重试”。带 `retryAtUnixMs` 时按 daemon 的本地时区显示预计开始重试的时间。多次尝试沿用同一行和既有 active segment，去重和收尾规则一致。模型输出到达后显示“已收到模型输出”，turn 结束时显示“本轮已结束”。工具 stdout 不作为连接恢复证据。
     - 仍活动的重连行会跨 segment 接续，并由新卡回执更新序号，后续尝试与收尾不回写旧段。正文刷新、计划和最终摘要封存卡片前先发收尾更新；其他内容边界则将它改为历史重连记录，不推断模型恢复，也不把旧状态带进下一任务。
   - 对没有用户可展示文本或图片结果的 `dynamic_tool_call`，当前实现保持静默，不再额外发“空结果”notice
   - 可见性当前分两层：`file_change` / `mcp_tool_call` / `context_compaction` 在 normal / verbose / chatty 可见，quiet 静默；`exec_command` / `web_search` / `dynamic_tool_call` 与 exploration 在 verbose / chatty 可见；reasoning 按上述四档独立投影。normal 继续保留 plan、final reply，以及会影响当前状态的共享过程项
@@ -871,6 +871,8 @@ MCP request 卡片当前新增的可视语义：
 Predictions 通过独立的“下一句建议”页面展示单条建议；“采用并编辑”使用 `page_local_action`，经同步 callback 原位替换为独立编辑表单；采用及可恢复的同步校验拒绝返回的 view 不带 `MessageID`，避免误投影成后台 patch 再与 callback 竞争，记录本身仍保留原卡 ID 供后续失败恢复使用；表单首次填入建议，使用 `multiline_text` 支持换行，输入框 `width=fill` 自适应卡片宽度且标签置于上方；用户可修改或清空，清空后不会重新填入建议，“发送”使用 `page_local_submit` 提交给原会话。两种动作都在 callback 的 `request_id` 携带原采样 command ID，gateway 还原为 `PredictionID`，仅用于关联建议及提交。
 
 daemon 的通用卡片 freshness 之外，orchestrator 还按原用户、surface、instance、thread、源 turn 与当前易失记录校验采用和发送。新输入、原生新轮次、焦点或选中目标变化、断线、退出 ChatGPT 鉴权、确认鉴权用户或账号变更、采样超时都会使旧记录失效；跨用户、重复或旧上下文回调只能被拒绝，不能改投当前 thread。采样响应由 wrapper 从原生 `thread/sample` 发出后等待 30 秒，超时尽力取消并回传空结果；正文投递和准备阶段不挤占采样时间，orchestrator 不另加从正文结束起的总期限；建议与草稿不另加本地时间或长度策略，仍按原上下文重新验证；重启后旧卡没有可恢复的服务端记录。飞书聊天输入框不会被写入，也不依赖正在输入事件或原生 Tab 键。
+
+桌面建议偏好首次读取失败或读不到原有账号设置项时，已发布建议保留到下一次复查。确认关闭、账号归属不符或连续无法读取时，原卡按已有失效规则处理。
 
 独立表单不覆盖普通草稿载体。编辑提交绑定原 queue item 与实际 command，排队或派发期间拒绝重复提交。空提交同步保留空表单并提示输入；提交前的可恢复校验错误直接显示在保留编辑内容的表单上。跨用户、过期或重复点击的拒绝提示独立追加，原共享卡保留。
 

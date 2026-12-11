@@ -170,6 +170,17 @@ func (r *serviceCatalogRuntime) hasPersistedThreads() bool {
 	return r != nil && r.persistedThreads != nil
 }
 
+func (r *serviceCatalogRuntime) codexThreadServiceTier(threadID string) string {
+	if r == nil {
+		return ""
+	}
+	catalog, ok := r.persistedThreads.(threadcatalogcontract.CodexThreadServiceTierCatalog)
+	if !ok {
+		return ""
+	}
+	return catalog.CodexThreadServiceTier(threadID)
+}
+
 func (r *serviceCatalogRuntime) recentPersistedThreads(limit int) []state.ThreadRecord {
 	return r.recentPersistedThreadsForBackend(agentproto.BackendCodex, limit)
 }

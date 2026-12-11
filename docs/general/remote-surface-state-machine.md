@@ -1,8 +1,8 @@
 # Remote Surface 核心状态机
 
 > Type: `general`
-> Updated: `2026-12-07`
-> Summary: 飞书令牌按双时钟过期并定向刷新；最终答复独立持久投递，逐段确认，目标变化时停止补投。
+> Updated: `2026-12-10`
+> Summary: 恢复会话后，状态查询可读取 Codex 最近保存的速度档位。
 > 1. visible 但 contract mismatch 的 workspace/session 仍然可见，不会再被 `/list`、`/use`、workspace recency、target picker 直接吞掉；
 > 2. 这些 mismatch 候选不会再假装“可直接接管”；
 > 3. detached `/use`、headless exact-thread restore、workspace attach、startup resume、`/mode` backend switch、`/claudeprofile`、`/codexprofile`、`/opencodeprofile` 现在都会统一先判定 `attach visible compatible / reuse managed compatible / restart managed incompatible / fresh-start matching headless / reject`，而不是各自维护平行 continuation；
@@ -296,6 +296,7 @@ surface 不是单一枚举，而是五层正交状态叠加。
    2. Codex API Profile 声明的模型和推理强度会作为 profile base 进入下一轮 prompt config summary 与 queue freeze；fixed/dynamic 只决定是否允许用户再通过 `model.list` catalog 覆盖。Codex `/model` 与 `/reasoning` 会先按当前 Codex Profile 判定模型目录模式：native/OAuth、未配置模型的 API Profile、模型名看起来属于 GPT/OpenAI 系的 API Profile，以及 DeepSeek/MiMo endpoint 或 `deepseek-` / `mimo-` 模型名前缀识别出的 catalog-backed API Profile，继续使用当前 instance-scoped `model.list` 目录。DeepSeek/MiMo API Profile 的目录由 daemon 在启动 child 前写入 Remote 管理的 state 目录，并通过 `model_catalog_json` 注入给 Codex；普通 GPT/OpenAI-like profile 不生成 generic managed catalog，继续使用 Codex 自身目录和默认模型元数据；其它配置了非 GPT/OpenAI 系模型且未识别 catalog backing 的 API Profile 视为 fixed，只信 Profile 配置的模型和推理强度。fixed Profile 下手输其它模型或非 Profile 配置的推理强度会被拒绝，切到 fixed Profile 时会清掉旧 model/reasoning override，保留 access/plan。
    3. 非 fixed 场景下，Codex `/model` 与 `/reasoning` 继续按当前 instance-scoped `model.list` 目录校验 `model + reasoning` tuple：已知不支持时普通命令拒绝，已知模型切换时清掉不兼容的旧 reasoning override；未知模型、目录不可用或模型未声明 efforts 时只提示无法本地校验，保留高级手输能力。
       - `/fast on|off` 只设置当前已选 Codex 会话的下一条普通飞书消息。已有排队消息时须等待其开始执行，正在执行的 turn 不受影响。切档通过原生 `turn/start.serviceTier`，由 Codex 保存会话速度。切换接管目标会丢弃未发出的设置，提问卡补充输入、辅助 turn 和自动续跑不应用待切档。仅当 Codex 模型列表能确认当前模型不支持 Fast 时拒绝该设置；排队前后模型变化时在派发点重新确认。
+      - `/status` 和 `/fast` 优先显示 Codex 已上报的会话档位。恢复后尚未上报时，从当前选中会话的近期本地记录读取 Codex 最后保存的档位。Codex 保存的标准档位显示为「标准」，无法读取时显示「未确认」。读取不会加载会话或覆盖下一条请求的档位。
    4. Codex queue dispatch 与 auto-continue dispatch 在真正生成 `prompt.send` 前会再次检查 frozen override；fixed Profile 下若残留不匹配的 model override，会清空这次 command 的 model/reasoning override、保留 access，并追加 `prompt_override_model_dropped` 全局 runtime notice；非 fixed 场景下若动态目录可判定 `model + reasoning` 不兼容，会清空这次 command 的 reasoning override，保留 model/access，并追加 `prompt_override_reasoning_dropped` 全局 runtime notice。这两类 notice 使用 `prompt_override_guard` family 和 dedupe key，避免同一不兼容组合连续刷屏。
    5. Codex headless 的跨模型组检查先发生在 `/codexprofile` continuation 规划阶段：若当前 pinned thread 的 source 组与目标 Profile 组分别可判定且一个是 `gpt`、另一个是 `non_gpt`，切换不会生成 exact-thread restore，也不会借用 `fresh_workspace` onboarding；它会转换成 `PendingHeadless(Purpose=workspace_route_restart, PrepareNewThread=true)`。该 pending 与 daemon start command 不携带旧 `ThreadID`，`WorkspaceKey` / `ThreadCWD` 进入同一条 `ResolveHeadlessResumeWorkspaceKey(...)` 边界：cwd 位于 workspace root 下时保留稳定 root，cwd 已不属于旧 root 时改以 cwd 作为 workspace claim；旧 managed child 仍会被显式 kill，连回后直接进入 `R5 NewThreadReady`。
    6. 普通 `resume_existing + follow_execution_thread` dispatch 仍保留第二道兼容检查：旧 thread 模型优先取 `CodexEffectiveThread.Model`，再取 `ExplicitModel` / `ThreadSettings.Model` / `LastModelReroute.ToModel`；目标模型优先取非 thread 来源的 prompt config，再取当前 `CodexThreadPolicy` 的 explicit/default 目标。若旧组与目标组分别可判定且不同，本次输入会改写为 `start_new`，surface 同步进入 `R5 NewThreadReady`，`PreparedFromThreadID` 记录旧 thread，`PreparedThreadCWD` 保留原 cwd，并追加 `codex_model_group_new_thread` notice。不可判定或同组时继续复用旧 thread。
@@ -471,7 +472,7 @@ thread 自身现在还有一层**authoritative runtime status overlay**，来源
 8. Feishu room active reservations 不是新的 surface 执行态，而是 room context coordination overlay；当前 surface 自己的 `E2/E3` 不会被自己的 reservation 重复阻挡，但同 room 其它 surface 的普通 queued dispatch、AutoContinue scheduled dispatch、AutoWhip scheduled dispatch、review start/apply 和 headless replay 会在真正创建新 turn 前检查预算，并收到 `room_workspace_active` notice；其中自动 tick 路径会复用 active notice cooldown，避免每轮 tick 都追加同一条提示。
 9. reservation 的释放收口到各自 owner 的终止路径：queue item 的 turn completed/failed、pre-start detach abort、system/recovery fail、finalizeDetachedSurface 释放 queue-owned reservation；review session、pending headless/replay、Claude restart failure/timeout/disconnect 分别释放自己的 reservation；destructive room workspace reset 会额外清掉 room-level reservations。transport degraded 若仍保留真实 queue/remote ownership，保留对应 queue reservation，不提前放行同 room 新 turn。
 
-Codex 模型连接重试属于 `E3 Running` 的展示信息，不新增执行态：原生带 thread/turn 的 `error` 仅在 `willRetry=true` 且消息以 `Reconnecting` 开头时额外转成 `protocol.notice(Method=error, Kind=model_reconnect)`。原终态错误仍按原逻辑缓存，重连通知不视为任务输出，不触发命令、自动继续或队列迁移。
+Codex 模型连接重试和满载等待都属于 `E3 Running` 的展示信息。原生带 thread/turn 的 `error` 在 `willRetry=true` 时可额外转成 `protocol.notice`。普通重连沿用 `Reconnecting` 前缀和 `model_reconnect` 类型。原生满载重试携带 `modelCapacityRetry` 对象，对应 `model_capacity_retry` 类型，其中 `retryAtUnixMs` 是 Codex 设定的下次尝试时间。标为 `presentationOnly` 的新增满载通知直接投影到过程卡，终态诊断沿用原有来源。两类提示均只投影到原活动轮次。任务输出判定和队列调度沿用原逻辑。
 
 进度投影要求精确命中仍活动的 instance/thread/turn remote binding；内部 helper 和旧 turn 不回退到当前选择或 pending 新 turn。normal/verbose/chatty 更新共享过程卡中的同一行，重复通知不重复投影，quiet 保持静默。收到该 turn 的模型文本/reasoning 输出后，进度行改为“已收到模型输出”；只有工具输出不会推断模型连接恢复。turn 结束时行改为“本轮已结束”，随后沿用既有过程卡收尾路径；最终成功仍清掉历史临时错误，失败/中断仍附原诊断。
 
@@ -1311,7 +1312,7 @@ catch_up request 初始可没有源 turn，只有当前采样 command/原实例/
 
 退出 ChatGPT 鉴权模式或确认鉴权用户 ID / 账号 ID 发生变化时，wrapper 取消原实例的准备和采样，daemon 据此让该实例的建议和未提交草稿失效。同一用户和账号的鉴权刷新保留正在进行的采样。
 
-wrapper 在采样前和发布前核对当前用户的桌面建议开关，在采样期间按一秒周期观察已持久化的桌面开关。实例曾发布建议时，观察延续至显式失效或断开连接。发现关闭或无法验证时，取消正在准备或进行的采样。daemon 收到失效事件后，会拒绝采用该实例先前发布的建议或发送未提交编辑表单，原飞书消息保留在聊天记录中。
+wrapper 在采样前和发布前核对当前用户的桌面建议开关，在采样期间按一秒周期观察已持久化的桌面开关。实例曾发布建议时，观察延续至显式失效或断开连接。确认关闭或桌面账号归属不符时立即失效。观察中首次遇到读取错误或读不到原有账号设置项时，保留已发布建议，在下一次轮询复查。恢复读取会重置失败计数，连续两次读取失败才失效。发布前复查失败会跳过该次采样，已发布建议继续由观察处理。wrapper 日志记录读取或失效原因。daemon 收到失效事件后，会拒绝采用该实例先前发布的建议或发送未提交编辑表单，原飞书消息保留在聊天记录中。
 
 桌面已使用 `.codex-global-state.sqlite` 时，wrapper 通过只读连接和一致性快照读取版本为 1 的原生 `settings(scope, key, value)` 表。`global` 中的账号归属标记继续按当前鉴权用户和账号校验；`electron-owner-atoms:<owner>` scope 的设置覆盖同名全局容器，`atom` scope 对应旧版 `electron-persisted-atom-state`。优先级与桌面存储重建结果一致，继续使用既有的账号设置、原生配置、旧设置及默认值判定。只有 SQLite 文件不存在时才读取旧 JSON；数据库不可读、损坏、版本不支持或账号不匹配时均不采用旧 JSON，也不强制开启建议。读取会包含已提交的 WAL 数据，不创建、迁移或改写桌面数据库及全局 Codex 配置；官方提示词、采样策略与建议提交状态不变。
 

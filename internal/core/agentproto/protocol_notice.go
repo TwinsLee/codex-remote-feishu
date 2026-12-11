@@ -3,15 +3,16 @@ package agentproto
 import "strings"
 
 type ProtocolNotice struct {
-	Method   string `json:"method,omitempty"`
-	Kind     string `json:"kind,omitempty"`
-	Severity string `json:"severity,omitempty"`
-	ThreadID string `json:"threadId,omitempty"`
-	TurnID   string `json:"turnId,omitempty"`
-	Summary  string `json:"summary,omitempty"`
-	Details  string `json:"details,omitempty"`
-	Path     string `json:"path,omitempty"`
-	Range    string `json:"range,omitempty"`
+	Method        string `json:"method,omitempty"`
+	Kind          string `json:"kind,omitempty"`
+	Severity      string `json:"severity,omitempty"`
+	ThreadID      string `json:"threadId,omitempty"`
+	TurnID        string `json:"turnId,omitempty"`
+	Summary       string `json:"summary,omitempty"`
+	Details       string `json:"details,omitempty"`
+	Path          string `json:"path,omitempty"`
+	Range         string `json:"range,omitempty"`
+	RetryAtUnixMs int64  `json:"retryAtUnixMs,omitempty"`
 }
 
 func NormalizeProtocolNotice(notice *ProtocolNotice) *ProtocolNotice {

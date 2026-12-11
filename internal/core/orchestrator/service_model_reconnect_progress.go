@@ -2,6 +2,7 @@ package orchestrator
 
 import (
 	"strings"
+	"time"
 
 	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
 	"github.com/kxn/codex-remote-feishu/internal/core/eventcontract"
@@ -24,6 +25,18 @@ func (s *Service) projectModelReconnectProgress(instanceID string, notice agentp
 	}
 	progress := s.ensureExecCommandProgress(surface, instanceID, notice.ThreadID, notice.TurnID)
 	summary := "正在重连模型 · " + notice.Summary
+	if notice.Kind == "model_capacity_retry" {
+		summary = "模型满载，正在等待重试"
+		if notice.RetryAtUnixMs > 0 {
+			now := s.now()
+			retryAt := time.UnixMilli(notice.RetryAtUnixMs).In(now.Location())
+			layout := "15:04:05"
+			if retryAt.Year() != now.Year() || retryAt.YearDay() != now.YearDay() {
+				layout = "01-02 15:04:05"
+			}
+			summary = "模型满载，预计 " + retryAt.Format(layout) + " 重试"
+		}
+	}
 	for _, entry := range progress.Entries {
 		if entry.ItemID == modelReconnectProgressID && entry.Status == "running" && entry.Summary == summary {
 			return nil

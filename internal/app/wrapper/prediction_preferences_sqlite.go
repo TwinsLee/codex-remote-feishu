@@ -4,12 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"errors"
 	"net/url"
 	"path/filepath"
 	"strings"
-
-	_ "modernc.org/sqlite"
 )
 
 func readPredictionDesktopSQLiteState(path string, principal predictionIdentity) ([]byte, error) {
@@ -35,7 +32,7 @@ func readPredictionDesktopSQLiteState(path string, principal predictionIdentity)
 		return nil, err
 	}
 	if version != 1 {
-		return nil, errors.New("unsupported desktop prediction settings version")
+		return nil, predictionPreferenceReadError("unsupported desktop prediction settings version")
 	}
 	ownerScope := "electron-owner-atoms:" + predictionDesktopOwner(principal)
 	rows, err := tx.Query(`SELECT scope,key,value FROM settings
@@ -56,10 +53,10 @@ WHERE (scope='global' AND key IN (?,?,?)) OR scope IN (?,?)`,
 		key, keyOK := rawKey.(string)
 		value, valueOK := rawValue.(string)
 		if !scopeOK || !keyOK || !valueOK {
-			return nil, errors.New("invalid desktop prediction settings row")
+			return nil, predictionPreferenceReadError("invalid desktop prediction settings row")
 		}
 		if !json.Valid([]byte(value)) {
-			return nil, errors.New("invalid desktop prediction settings JSON")
+			return nil, predictionPreferenceReadError("invalid desktop prediction settings JSON")
 		}
 		if scope == "global" {
 			state[key] = json.RawMessage(value)

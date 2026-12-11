@@ -323,9 +323,12 @@ func (r *codexBackendRuntime) preparePrediction(relayCtx context.Context, job *p
 	if !controls.Evaluated || (catchUp && !waitCatchUpPredictionDelay(job.ctx, controls.CatchUpDelay)) {
 		return
 	}
-	if !catchUp && !r.desktopPredictionAllowed(job.ctx, job.preference) {
-		r.clearPredictionResultsForJob(job)
-		return
+	if !catchUp {
+		if allowed, err := r.desktopPredictionAllowed(job.ctx, job.preference); !allowed {
+			logPredictionPreferenceReadError(job.ctx, "before sampling", err)
+			r.clearPredictionResultsForJob(job)
+			return
+		}
 	}
 	if !r.lockVerifiedPredictionAccount(job) {
 		return
@@ -341,7 +344,8 @@ func (r *codexBackendRuntime) preparePrediction(relayCtx context.Context, job *p
 		}
 		// Account verification can wait on a probe, so recheck the persisted
 		// preference before serving a cache hit without a native sample response.
-		if !r.desktopPredictionAllowed(job.ctx, job.preference) {
+		if allowed, err := r.desktopPredictionAllowed(job.ctx, job.preference); !allowed {
+			logPredictionPreferenceReadError(job.ctx, "before serving catch-up result", err)
 			clear(r.predictions.results)
 			return
 		}
@@ -415,8 +419,23 @@ func (r *codexBackendRuntime) observePredictionSampleLocked(event agentproto.Eve
 		r.endPredictionJobLocked(job, false)
 		return predictionEmptyResult(job.command), true
 	}
-	if !r.predictionResultAllowedLocked(job, event) {
-		return r.invalidatePredictionPreferenceLocked(), true
+	if predictionHasSuggestion(event) {
+		allowed, err := r.desktopPredictionAllowed(job.ctx, job.preference)
+		if job.ctx.Err() != nil {
+			r.endPredictionJobLocked(job, false)
+			return agentproto.Event{}, false
+		}
+		if !allowed {
+			if !isPredictionPreferenceReadFailure(err) {
+				logPredictionPreferenceInvalidation(job.ctx, err)
+				return r.invalidatePredictionPreferenceLocked(), true
+			}
+			// A read failure blocks this result. The preference watch still
+			// verifies whether earlier suggestions remain usable.
+			logPredictionPreferenceReadError(job.ctx, "before publishing sample", err)
+			r.endPredictionJobLocked(job, false)
+			return predictionEmptyResult(job.command), true
+		}
 	}
 	if r.predictionAccount.probeID != "" && (predictionHasSuggestion(event) || reusablePredictionResult(job, event)) {
 		// Keep the original sample deadline while its authenticated principal is verified.
@@ -429,10 +448,14 @@ func (r *codexBackendRuntime) observePredictionSampleLocked(event agentproto.Eve
 
 func (r *codexBackendRuntime) finishPredictionSampleLocked(job *predictionJob, event agentproto.Event) {
 	published := predictionHasSuggestion(event)
-	if reusablePredictionResult(job, event) && job.principal.UserID != "" &&
-		samePredictionPrincipal(r.predictionAccount.principal, job.principal) &&
-		(published || r.desktopPredictionAllowed(job.ctx, job.preference)) {
-		r.cachePredictionResultLocked(job, *event.Prediction)
+	if reusablePredictionResult(job, event) && job.principal.UserID != "" && samePredictionPrincipal(r.predictionAccount.principal, job.principal) {
+		allowed := published
+		if !allowed {
+			allowed, _ = r.desktopPredictionAllowed(job.ctx, job.preference)
+		}
+		if allowed {
+			r.cachePredictionResultLocked(job, *event.Prediction)
+		}
 	}
 	r.endPredictionJobLocked(job, published)
 }

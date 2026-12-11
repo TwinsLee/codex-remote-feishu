@@ -1,8 +1,8 @@
 # Relay Protocol Spec
 
 > Type: `general`
-> Updated: `2026-12-04`
-> Summary: 增加旧会话 catch_up 模式、显式能力声明、官方采样延迟和有界原生源核验。
+> Updated: `2026-12-11`
+> Summary: 记录模型满载重试通知，以及读取桌面建议设置失败后的复查和失效规则。
 
 ## 1. 文档定位
 
@@ -62,6 +62,7 @@
 - `guardianWarning`
 - `deprecationNotice`
 - `configWarning`
+- 带 `willRetry=true` 的 `error`，仅提取普通重连或明确的模型满载重试
 - `turn/completed`
 - `item/started`
 - `item/completed`
@@ -592,16 +593,19 @@ wrapper 只向 native `thread/shellCommand` 发送固定读取命令：POSIX 使
     - `guardian`
     - `deprecation`
     - `config`
+    - `model_reconnect`
+    - `model_capacity_retry`
   - `severity`
   - `summary`
   - `details?`
   - `path?`
   - `range?`
+  - `retryAtUnixMs?`，模型满载时 Codex 设定的下次尝试时间，以 Unix 毫秒表示。
 
 当前语义：
 
 - translator 只抽取白名单字段，不把 native raw payload 常驻到 relay event。
-- orchestrator 只把 notice 记录到 instance / thread 的最近 notice state，默认不生成 Feishu card、notice 或消息。
+- orchestrator 将普通通知记录到 instance / thread 的最近 notice state。两类模型重试通知沿用原活动轮次的过程卡。满载通知标为 `presentationOnly` 时，原终态诊断照常处理。
 - 这条 carrier 是 P1 底层承接，不代表 Feishu notice center 或安全告警产品展示已经完成。
 - `windows/worldWritableWarning` 当前仍是 planned follow-up；在确认上游 payload 前不并入本 carrier。
 
@@ -667,7 +671,7 @@ Codex wrapper 显式声明 `Capabilities.ThreadPrediction`（wire 字段 `thread
 
 wrapper 使用当前 native 的 `getAuthStatus`、`account/read` 与 `configRequirements/read` 取得同一账号的 backend auth/routing，在本机读取桌面使用的 `/wham/predictions/config`；凭据不进入 relay 或父客户端。配置按原生 principal 缓存 5 分钟；禁用、缺失或获取失败时不生成建议，没有自拟提示词或固定快照作为兜底。沿桌面逻辑恢复原 thread 读取当前模型与模式，排除 plan、非 openai provider 及官方 unsupported_models；模型继承原 thread，effort 采用官方 prediction_reasoning_effort，空值继承父轮次，不自行选模型或调强度。live 完成触发遵循官方 `live_sample_rate`，显式选回旧会话的 catch_up 遵循其单独采样率。
 
-在请求官方预测配置前读取当前桌面开关。用与 native 用户和账号匹配的桌面 owner atom，其次读取 native config/read 的 desktop.composer-predictions-enabled，再使用可验证的迁移前旧值。成功核实偏好且未设置时沿用桌面默认开启。开关为 false 或桌面偏好无法核实时，跳过建议。采样派发和发布结果前重新核对已保存的桌面偏好。有采样或卡片留存时，每秒检查一次桌面已保存的偏好。关闭会取消在途采样，并让旧卡的操作失效。 原生 config/read 是准备时的回退值，桌面内修改的已保存偏好可以覆盖。没有生成或发布候选项时停止观察。
+在请求官方预测配置前读取当前桌面开关。用与 native 用户和账号匹配的桌面 owner atom，其次读取 native config/read 的 desktop.composer-predictions-enabled，再使用可验证的迁移前旧值。成功核实偏好且未设置时沿用桌面默认开启。开关为 false 或桌面偏好无法核实时，跳过建议。采样派发和发布结果前重新核对已保存的桌面偏好。有采样或卡片留存时，每秒检查一次桌面已保存的偏好。确认关闭或账号归属不符时立即失效。首次读取失败或读不到原有账号设置项时，保留已发布建议，下一轮复查恢复后重置计数，连续两次失败才发出失效事件。读取和失效原因记录在 wrapper 日志。原生 config/read 是准备时的回退值，桌面内修改的已保存偏好可以覆盖。没有生成或发布候选项时停止观察。
 
 translator 把准备后的 request 译为 `thread/sample`，prompt 优先原样使用非空白的官方 `prompt_with_schema`。该字段缺失或为空白时，和桌面一样在官方 `prompt` 后追加 nullable suggestion JSON schema 后缀；携带 `threadId`、`expectedTurnId`、effort、`threadSource=turnTrigger=composer_predictions`、`disableMcp=true` 与原生 source/turn/trigger metadata。解析与桌面相同：suggestion 可为 string/null，字符串 trim，额外 JSON 属性忽略，不另加中文或 200 字限制。取消译为 `thread/sample/cancel {requestId: 原采样 RPC id}`。活跃采样 RPC 与原 command 的关联只由 translator 的 pending map 持有。采样与取消 RPC 使用该 translator 独有的 ID 前缀，取消后立即释放采样关联；使用该前缀的迟到结果与取消响应仍被丢弃，其他原生请求/响应继续透传。这条路径不创建或切换会话，不发送普通 turn，也不改 translator 的 `currentThreadID` 或普通 turn 模板。
 

@@ -334,7 +334,7 @@ func (s *Service) ApplySurfaceAction(action control.Action) (result []eventcontr
 	if surface.Abandoning {
 		switch action.Kind {
 		case control.ActionStatus:
-			return s.filterEventsForSurfaceVisibility([]eventcontract.Event{{Kind: eventcontract.KindSnapshot, SurfaceSessionID: surface.SurfaceSessionID, Snapshot: s.buildSnapshot(surface)}})
+			return s.filterEventsForSurfaceVisibility([]eventcontract.Event{{Kind: eventcontract.KindSnapshot, SurfaceSessionID: surface.SurfaceSessionID, Snapshot: s.buildStatusSnapshot(surface)}})
 		case control.ActionAutoWhipCommand:
 			return s.filterEventsForSurfaceVisibility(s.handleAutoWhipCommand(surface, action))
 		case control.ActionAutoContinueCommand:
@@ -378,7 +378,7 @@ func (s *Service) ApplySurfaceAction(action control.Action) (result []eventcontr
 		return s.filterEventsForSurfaceVisibility(blocked)
 	}
 	if replay := s.replayActivePendingRequestVisibility(surface, ""); len(replay) != 0 && action.Kind == control.ActionStatus {
-		events := []eventcontract.Event{{Kind: eventcontract.KindSnapshot, SurfaceSessionID: surface.SurfaceSessionID, Snapshot: s.buildSnapshot(surface)}}
+		events := []eventcontract.Event{{Kind: eventcontract.KindSnapshot, SurfaceSessionID: surface.SurfaceSessionID, Snapshot: s.buildStatusSnapshot(surface)}}
 		events = append(events, replay...)
 		return s.filterEventsForSurfaceVisibility(events)
 	}
@@ -542,7 +542,7 @@ func (s *Service) ApplySurfaceAction(action control.Action) (result []eventcontr
 		events = s.stopSurface(surface)
 	case control.ActionStatus:
 		s.markCommandLauncherTerminal(surface)
-		events = []eventcontract.Event{{Kind: eventcontract.KindSnapshot, SurfaceSessionID: surface.SurfaceSessionID, Snapshot: s.buildSnapshot(surface)}}
+		events = []eventcontract.Event{{Kind: eventcontract.KindSnapshot, SurfaceSessionID: surface.SurfaceSessionID, Snapshot: s.buildStatusSnapshot(surface)}}
 	case control.ActionDetach:
 		events = s.detach(surface)
 	default:

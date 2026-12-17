@@ -15,7 +15,81 @@ import (
 	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
 	"github.com/kxn/codex-remote-feishu/internal/core/control"
 	"github.com/kxn/codex-remote-feishu/internal/core/eventcontract"
+	"github.com/kxn/codex-remote-feishu/internal/core/render"
 )
+
+func TestAssistantBlockDeliveryFailureNotice(t *testing.T) {
+	createErr := &feishu.APIError{API: "im.v1.message.create", Code: 2200, Msg: "internal error"}
+	replyErr := &feishu.APIError{API: "im.v1.message.reply", Code: 230099, Msg: "card contains invalid image keys"}
+	for _, tc := range []struct {
+		name       string
+		kind       render.BlockKind
+		final      bool
+		err        error
+		wantNotice bool
+	}{
+		{"commentary", render.BlockAssistantMarkdown, false, createErr, false},
+		{"code progress", render.BlockAssistantCode, false, context.DeadlineExceeded, false},
+		{"final same error", render.BlockAssistantMarkdown, true, createErr, true},
+		{"final invalid image", render.BlockAssistantMarkdown, true, replyErr, true},
+		{"final code", render.BlockAssistantCode, true, context.DeadlineExceeded, true},
+		{"unknown block", render.BlockKind("other"), false, createErr, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const surfaceID = "feishu:app-1:user:ou_test"
+			var sent []feishu.Operation
+			gateway := runtimeNoticeApplyGateway(func(ops []feishu.Operation) error {
+				sent = append(sent, ops...)
+				if len(sent) == 1 {
+					return tc.err
+				}
+				return nil
+			})
+			app := New(":0", ":0", gateway, serverIdentityForTest())
+			app.service.ApplySurfaceAction(control.Action{Kind: control.ActionStatus, GatewayID: "app-1", SurfaceSessionID: surfaceID, ChatID: "oc_test", ActorUserID: "ou_test"})
+			event := eventcontract.Event{
+				SurfaceSessionID: surfaceID,
+				Payload: eventcontract.BlockCommittedPayload{Block: render.Block{
+					Kind: tc.kind, Text: "message", Final: tc.final, ThreadID: "thread", TurnID: "turn", ItemID: "item",
+				}},
+			}
+			app.handleUIEvents(context.Background(), []eventcontract.Event{event})
+			if tc.wantNotice {
+				if len(sent) != 2 || !strings.Contains(sent[1].CardTitle, "链路错误") {
+					t.Fatalf("expected a delivery attempt and a failure notice, got %#v", sent)
+				}
+			} else if len(sent) != 1 || sent[0].Kind != feishu.OperationSendText || len(app.pendingGlobalRuntimeNotices[surfaceID]) != 0 {
+				t.Fatalf("expected one progress attempt and no immediate or pending alert, got %d operations, %d pending", len(sent), len(app.pendingGlobalRuntimeNotices[surfaceID]))
+			}
+		})
+	}
+}
+
+func TestFailedProgressDoesNotMaskFinalDeliveryFailure(t *testing.T) {
+	gateway := &finalDeliveryGateway{failures: 2}
+	app, final := finalDeliveryTestApp(t, gateway)
+	progress := final
+	block := *final.Block
+	block.ID, block.ItemID, block.Text, block.Final = "progress", "commentary", "working", false
+	progress.Block = &block
+
+	app.handleUIEvents(context.Background(), []eventcontract.Event{progress, final})
+	if len(gateway.attempts) != 3 || gateway.attempts[0].Kind != feishu.OperationSendText ||
+		gateway.attempts[1].DeliveryUUID == "" || !strings.Contains(gateway.attempts[2].CardTitle, "链路错误") {
+		t.Fatalf("expected progress, reliable final and one failure notice, got %d attempts", len(gateway.attempts))
+	}
+	record := pendingFinalForTest(t, app)
+	if len(app.finalDeliveries.records) != 1 || len(record.Parts) != 1 || record.Parts[0].MessageID != "" {
+		t.Fatal("expected only the unacknowledged final to be pending")
+	}
+	if err := retryFinalForTest(t, app, record.ID); err != nil {
+		t.Fatal(err)
+	}
+	if len(gateway.attempts) != 4 || gateway.attempts[3].DeliveryUUID != record.Parts[0].UUID ||
+		app.finalDeliveries.records[record.ID].Parts[0].MessageID == "" {
+		t.Fatal("expected only the original final to be retried and acknowledged")
+	}
+}
 
 func TestDaemonFlushesGatewayFailureNoticeInSameBatch(t *testing.T) {
 	gateway := &flakyGateway{failures: 1}

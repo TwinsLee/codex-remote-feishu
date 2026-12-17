@@ -40,6 +40,12 @@ func (s *Service) projectMCPServerStartupStatus(instanceID string, update agentp
 	if statusValue != "failed" && !strings.EqualFold(failureReason, "reauthenticationRequired") {
 		return nil
 	}
+	// Codex can refresh its Apps credentials during thread startup. Keep the
+	// failure in capability state, but don't notify or consume the cooldown.
+	if threadID != "" && serverName == "codex_apps" && failureReason == "" &&
+		strings.Contains(status.Error, "HTTP 401:") && strings.Contains(status.Error, `"token_expired"`) {
+		return nil
+	}
 	surface := s.turnSurface(instanceID, threadID, "")
 	if surface == nil {
 		return nil

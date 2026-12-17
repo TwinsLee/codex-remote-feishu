@@ -153,7 +153,10 @@ func TestGatewayWSHealthyPongsExtendSessionDeadline(t *testing.T) {
 	runner := newGatewayWSRunner(LiveGatewayConfig{GatewayID: "healthy"}, nil, nil)
 	runner.setClientConfig(larkws.ClientConfig{PingInterval: 1})
 	ended := make(chan error, 1)
-	go func() { ended <- runner.runSession(ctx, wsURL) }()
+	go func() {
+		_, err := runner.runSession(ctx, wsURL)
+		ended <- err
+	}()
 	select {
 	case err := <-ended:
 		t.Fatalf("healthy connection expired despite regular pongs: %v", err)
@@ -248,7 +251,10 @@ func testGatewayUpdatedPingInterval(t *testing.T, eventFirst bool) {
 	runner := newGatewayWSRunner(LiveGatewayConfig{GatewayID: "dynamic"}, events, nil)
 	runner.setClientConfig(larkws.ClientConfig{PingInterval: 60})
 	ended := make(chan error, 1)
-	go func() { ended <- runner.runSession(ctx, wsURL) }()
+	go func() {
+		_, err := runner.runSession(ctx, wsURL)
+		ended <- err
+	}()
 	for n := 0; n < 2; n++ {
 		select {
 		case <-pings:

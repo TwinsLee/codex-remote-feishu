@@ -112,6 +112,72 @@ func TestDesktopContextOptionalSessionAndBundleFallback(t *testing.T) {
 	}
 }
 
+func TestDesktopContextIgnoresUnrelatedStateValues(t *testing.T) {
+	for _, value := range []string{`true`, `42`, `{"enabled":true}`, `["text",false,42]`, `null`} {
+		t.Run(value, func(t *testing.T) {
+			home, bundle, now := desktopContextFixture(t)
+			path := filepath.Join(home, "Library", "Application Support", "Codex", "statsig-state.json")
+			raw := `{"statsig-stable-id":" fixture-stable ","unrelated":` + value + `}`
+			if err := os.WriteFile(path, []byte(raw), 0600); err != nil {
+				t.Fatal(err)
+			}
+			got, err := readPredictionDesktopContextAt(context.Background(), home, []string{bundle}, now, "26.test")
+			if err != nil || got["stable_id"] != " fixture-stable " {
+				t.Fatalf("unrelated state blocked desktop metadata: context=%v err=%v", got, err)
+			}
+		})
+	}
+}
+
+func TestDesktopContextRejectsInvalidStableID(t *testing.T) {
+	for _, value := range []string{``, `null`, `""`, `"  "`, `false`, `42`, `{}`, `[]`} {
+		t.Run(value, func(t *testing.T) {
+			home, bundle, now := desktopContextFixture(t)
+			raw := `{}`
+			if value != "" {
+				raw = `{"statsig-stable-id":` + value + `}`
+			}
+			path := filepath.Join(home, "Library", "Application Support", "Codex", "statsig-state.json")
+			if err := os.WriteFile(path, []byte(raw), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := readPredictionDesktopContextAt(context.Background(), home, []string{bundle}, now, "26.test"); err == nil {
+				t.Fatal("invalid required stable ID accepted")
+			}
+		})
+	}
+}
+
+func TestDesktopContextRequiresExactStableIDKey(t *testing.T) {
+	const exact = `"statsig-stable-id":" fixture-stable "`
+	for _, key := range []string{"STATSIG-STABLE-ID", "Statsig-Stable-Id"} {
+		for _, value := range []string{`"other"`, `true`, `42`, `{"enabled":true}`, `["text",false]`, `null`} {
+			variant := `"` + key + `":` + value
+			for _, tc := range []struct{ name, raw, want string }{
+				{"missing", `{` + variant + `}`, ""},
+				{"exact first", `{` + exact + `,` + variant + `}`, " fixture-stable "},
+				{"exact last", `{` + variant + `,` + exact + `}`, " fixture-stable "},
+			} {
+				t.Run(key+"/"+value+"/"+tc.name, func(t *testing.T) {
+					home, bundle, now := desktopContextFixture(t)
+					path := filepath.Join(home, "Library", "Application Support", "Codex", "statsig-state.json")
+					if err := os.WriteFile(path, []byte(tc.raw), 0600); err != nil {
+						t.Fatal(err)
+					}
+					got, err := readPredictionDesktopContextAt(context.Background(), home, []string{bundle}, now, "26.test")
+					if tc.want == "" {
+						if err == nil {
+							t.Fatal("differently cased key accepted without exact required key")
+						}
+					} else if err != nil || got["stable_id"] != tc.want {
+						t.Fatalf("differently cased key changed exact ID: context=%v err=%v", got, err)
+					}
+				})
+			}
+		}
+	}
+}
+
 func TestDesktopContextRejectsUntrustedOrIncompleteMetadata(t *testing.T) {
 	for _, test := range []string{"bundle-id", "header", "package", "stable", "locale"} {
 		t.Run(test, func(t *testing.T) {

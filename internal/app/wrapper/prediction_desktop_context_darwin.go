@@ -88,12 +88,16 @@ func readPredictionDesktopContextAt(ctx context.Context, home string, bundles []
 		return nil, err
 	}
 	base := filepath.Join(home, "Library", "Application Support", "Codex")
-	var state map[string]string
+	var state map[string]json.RawMessage
 	raw, err := os.ReadFile(filepath.Join(base, "statsig-state.json"))
 	if err != nil {
 		return nil, err
 	}
 	if err = json.Unmarshal(raw, &state); err != nil {
+		return nil, err
+	}
+	var stableID string
+	if err = json.Unmarshal(state["statsig-stable-id"], &stableID); err != nil {
 		return nil, err
 	}
 	var preferences struct {
@@ -110,8 +114,7 @@ func readPredictionDesktopContextAt(ctx context.Context, home string, bundles []
 	}
 	locale, _, _ := strings.Cut(preferences.Intl.Languages, ",")
 	locale = strings.TrimSpace(locale)
-	stableID := state["statsig-stable-id"]
-	if metadata.Version == "" || metadata.Flavor == "" || stableID == "" || locale == "" || systemVersion == "" {
+	if metadata.Version == "" || metadata.Flavor == "" || strings.TrimSpace(stableID) == "" || locale == "" || systemVersion == "" {
 		return nil, errors.New("desktop prediction context is incomplete")
 	}
 	result := map[string]any{

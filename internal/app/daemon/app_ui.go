@@ -540,6 +540,14 @@ func (a *App) queueGatewayFailureNotice(event eventcontract.Event, err error) {
 	if strings.TrimSpace(event.SurfaceSessionID) == "" {
 		return
 	}
+	// Progress is best effort. Keep the delivery error in logs and gateway
+	// health without asking the user to intervene in a running turn.
+	if payload, ok := blockPayloadFromEvent(event); ok && !payload.Block.Final {
+		switch payload.Block.Kind {
+		case render.BlockAssistantMarkdown, render.BlockAssistantCode:
+			return
+		}
+	}
 	if payload, ok := requestPayloadFromEvent(event); ok {
 		a.service.RecordRequestPromptDeliveryFailure(
 			event.SurfaceSessionID,

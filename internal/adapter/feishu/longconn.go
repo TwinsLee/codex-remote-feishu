@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"math/rand/v2"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -22,6 +23,7 @@ import (
 )
 
 const (
+	defaultReconnectNonce    = 30 // seconds, before Feishu supplies a client config
 	defaultReconnectInterval = 2 * time.Minute
 	defaultPingInterval      = 2 * time.Minute
 	gatewayWriteTimeout      = 10 * time.Second
@@ -101,6 +103,7 @@ func newGatewayWSRunner(config LiveGatewayConfig, dispatcher *dispatcher.EventDi
 		onState:       onState,
 		httpClient:    http.DefaultClient,
 		dialer:        websocket.DefaultDialer,
+		clientConf:    larkws.ClientConfig{ReconnectNonce: defaultReconnectNonce},
 		combine:       map[string][][]byte{},
 		dispatchQueue: make(chan gatewayWSQueuedFrame, gatewayWSDispatchLimit),
 	}
@@ -145,7 +148,7 @@ func errString(err error) string {
 func (r *gatewayWSRunner) Run(ctx context.Context) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	retryCount := 0
+	retrying := false
 	for {
 		if ctx.Err() != nil {
 			r.emitState(GatewayStateStopped, nil)
@@ -154,31 +157,17 @@ func (r *gatewayWSRunner) Run(ctx context.Context) error {
 		r.emitState(GatewayStateConnecting, nil)
 
 		connURL, clientConf, err := r.fetchEndpoint(ctx)
-		if err != nil {
-			if ctx.Err() != nil {
-				r.emitState(GatewayStateStopped, nil)
-				return nil
-			}
-			if isGatewayAuthError(err) {
-				r.emitState(GatewayStateAuthFailed, err)
-				return err
-			}
-			r.emitState(GatewayStateDegraded, err)
-			if !r.sleepBeforeRetry(ctx, retryCount) {
-				r.emitState(GatewayStateStopped, nil)
-				return nil
-			}
-			retryCount++
-			continue
-		}
-		r.setClientConfig(clientConf)
-
-		err = r.runSession(ctx, connURL)
-		if ctx.Err() != nil {
-			r.emitState(GatewayStateStopped, nil)
-			return nil
-		}
 		if err == nil {
+			r.setClientConfig(clientConf)
+			var connected bool
+			connected, err = r.runSession(ctx, connURL)
+			// A successful WebSocket handshake ends the previous retry cycle.
+			// Fetching a new endpoint alone does not.
+			if connected {
+				retrying = false
+			}
+		}
+		if ctx.Err() != nil || err == nil {
 			r.emitState(GatewayStateStopped, nil)
 			return nil
 		}
@@ -187,11 +176,11 @@ func (r *gatewayWSRunner) Run(ctx context.Context) error {
 			return err
 		}
 		r.emitState(GatewayStateDegraded, err)
-		if !r.sleepBeforeRetry(ctx, retryCount) {
+		if !r.sleepBeforeRetry(ctx, retrying) {
 			r.emitState(GatewayStateStopped, nil)
 			return nil
 		}
-		retryCount++
+		retrying = true
 	}
 }
 
@@ -248,21 +237,21 @@ func (r *gatewayWSRunner) fetchEndpoint(ctx context.Context) (string, larkws.Cli
 		}
 	}
 
-	var clientConf larkws.ClientConfig
+	clientConf := larkws.ClientConfig{ReconnectNonce: defaultReconnectNonce}
 	if endpointResp.Data.ClientConfig != nil {
 		clientConf = *endpointResp.Data.ClientConfig
 	}
 	return endpointResp.Data.Url, clientConf, nil
 }
 
-func (r *gatewayWSRunner) runSession(ctx context.Context, connURL string) error {
+func (r *gatewayWSRunner) runSession(ctx context.Context, connURL string) (connected bool, err error) {
 	r.dispatchOnce.Do(func() { go r.dispatchFrames(ctx) })
 	conn, resp, err := r.dialer.DialContext(ctx, connURL, nil)
 	if err != nil {
 		if resp != nil {
-			return r.handshakeError(resp)
+			return false, r.handshakeError(resp)
 		}
-		return &gatewayRunnerError{code: "connect_failed", err: err}
+		return false, &gatewayRunnerError{code: "connect_failed", err: err}
 	}
 	defer conn.Close()
 
@@ -284,18 +273,18 @@ func (r *gatewayWSRunner) runSession(ctx context.Context, connURL string) error 
 		mt, msg, err := conn.ReadMessage()
 		if err != nil {
 			if ctx.Err() != nil {
-				return nil
+				return true, nil
 			}
-			return &gatewayRunnerError{code: "connect_failed", err: err}
+			return true, &gatewayRunnerError{code: "connect_failed", err: err}
 		}
 		if mt != websocket.BinaryMessage {
 			continue
 		}
 		if err := r.handleFrame(ctx, conn, msg, peerFrames, done); err != nil {
 			if ctx.Err() != nil {
-				return nil
+				return true, nil
 			}
-			return err
+			return true, err
 		}
 	}
 }
@@ -454,19 +443,20 @@ func (r *gatewayWSRunner) currentPingInterval() time.Duration {
 	return defaultPingInterval
 }
 
-func (r *gatewayWSRunner) currentReconnectInterval() time.Duration {
+func (r *gatewayWSRunner) reconnectDelay(retrying bool) time.Duration {
 	r.configMu.RLock()
 	defer r.configMu.RUnlock()
+	if !retrying {
+		// The SDK treats ReconnectNonce as a jitter bound, not a fixed delay.
+		if ms := int64(r.clientConf.ReconnectNonce) * 1000; ms > 0 {
+			return time.Duration(rand.Int64N(ms)) * time.Millisecond
+		}
+		return 0
+	}
 	if r.clientConf.ReconnectInterval > 0 {
 		return time.Duration(r.clientConf.ReconnectInterval) * time.Second
 	}
 	return defaultReconnectInterval
-}
-
-func (r *gatewayWSRunner) currentReconnectNonce() int {
-	r.configMu.RLock()
-	defer r.configMu.RUnlock()
-	return r.clientConf.ReconnectNonce
 }
 
 func (r *gatewayWSRunner) setClientConfig(conf larkws.ClientConfig) {
@@ -475,14 +465,8 @@ func (r *gatewayWSRunner) setClientConfig(conf larkws.ClientConfig) {
 	r.clientConf = conf
 }
 
-func (r *gatewayWSRunner) sleepBeforeRetry(ctx context.Context, retryCount int) bool {
-	wait := r.currentReconnectInterval()
-	if retryCount == 0 {
-		if nonce := r.currentReconnectNonce(); nonce > 0 {
-			wait = time.Duration(nonce) * time.Second
-		}
-	}
-	timer := time.NewTimer(wait)
+func (r *gatewayWSRunner) sleepBeforeRetry(ctx context.Context, retrying bool) bool {
+	timer := time.NewTimer(r.reconnectDelay(retrying))
 	defer timer.Stop()
 	select {
 	case <-ctx.Done():

@@ -1,8 +1,8 @@
 # Feishu 卡片 UI 状态机
 
 > Type: `general`
-> Updated: `2026-12-10`
-> Summary: 恢复会话后，状态卡与速度档位卡可显示 Codex 最近保存的档位。
+> Updated: `2026-12-15`
+> Summary: 普通过程消息投递异常只记日志，最终卡片将图片预览网址显示为可点击的链接。
 
 ## 1. 文档定位
 
@@ -652,6 +652,8 @@ MCP request 卡片当前新增的可视语义：
   - 文本触发 `/history` 的首张 patchable history card 仍保持顶层 append；它属于 owner-card / history 混合路径，也不跟随 turn reply anchor
   - final reply（含 overflow continuation）继续 reply 到 turn anchor；later replay 若命中已记录的 reply anchor，也会优先回到原回复链
   - 非 final 的 assistant 文本（当前只限 `render.BlockAssistantMarkdown` / `render.BlockAssistantCode`）以 IM `post` 的 `md` 段落发送，代码 block 保留语言围栏；明确的 `feishu:<gateway>:user:<user>` 私聊 surface 使用顶层 append，避免每条过程回复重复显示用户消息引用。群聊和未知 surface 继续沿用 turn reply anchor，最终答复仍按原规则引用；已发送消息仍登记到各自 gateway/surface，用户引用过程消息时保留正确归属。可见性仍由 surface verbosity 过滤决定，quiet 下不强行变可见；request prompt、timeline text 和 shared progress 的投递/更新规则不变。
+  - 助手过程文字或代码投递失败时保留诊断和网关健康状态，不新增链路告警卡。最终答复、审批、选择、任务失败及其他通知的展示与投递保障不变。
+  - 最终卡片按[飞书富文本语法](https://open.feishu.cn/document/feishu-cards/feishu-card-cardkit/components/markdown?lang=zh-CN)区分图片标识和网址。HTTP(S) 图片显示为带说明的普通链接，空说明使用“查看图片”。飞书图片标识保留图片语法，未生成预览的本地路径沿用文字展示。代码示例保留原文。首卡、续卡及后续预览更新共用此渲染，补投沿用首次冻结的内容。
   - detour 临时会话当前不再额外派生“进入临时会话”确认卡；而是直接把临时语义挂回原卡/原消息：
     - request prompt、提案计划卡、`turn_failed` notice、plan update、共享 progress card 与主 final reply card，会把 `临时会话 · 分支` / `临时会话 · 空白` 提升为卡片 header subtitle，并以 `lark_md` 加粗显示
     - 非 final assistant 普通文本不会为了 detour 再硬插前缀，继续保持原正文
@@ -783,6 +785,8 @@ MCP request 卡片当前新增的可视语义：
 ## 6. 当前 freshness / old-card 语义
 
 网关健康状态与历史通知卡分开：`gateway_apply_failed` 记录当次投递失败；当前 runtime 后续消息投递成功时可以清除出站错误，但不能以此宣称原失败卡片已重发，或自动修改历史告警。真实传输故障仍保留，旧 generation / 较早调用的晚到结果不能覆盖当前健康状态。此恢复不改变 append/replace、owner、callback payload 或 lifecycle/freshness；MCP 启动失败后恢复通知的展示策略也未在此修改。具体投影见[远程面状态机](./remote-surface-state-machine.md)第 2.4 节。
+
+会话内 `codex_apps` 启动时的普通凭据过期按上述远程面第 2.4 节判定。飞书不追加失败卡或恢复卡，不安排延时提醒。明确要求重新授权时仍显示操作提示，其他 MCP 服务及实际工具调用失败的展示不变。
 
 ### 6.1 daemon 侧判定
 

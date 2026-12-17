@@ -1,10 +1,12 @@
 package wrapper
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"net/http"
 	"reflect"
 	"strings"
@@ -142,5 +144,45 @@ func TestPredictionControlsRefreshAfterRestartAndAccountChange(t *testing.T) {
 	}
 	if !run(newTestPredictionRuntime(), "first").InterruptOnCancel || calls != 3 {
 		t.Fatalf("restart reused stale evaluation; calls=%d", calls)
+	}
+}
+
+func TestPredictionControlsDesktopContextFailureDiagnostic(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		err        error
+		cancel     bool
+		wantLogged bool
+	}{
+		{"failure", errors.New("sensitive-error-content"), false, true},
+		{"canceled context", errors.New("sensitive-error-content"), true, false},
+		{"cancellation error", context.Canceled, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var logs bytes.Buffer
+			previousOutput := log.Writer()
+			log.SetOutput(&logs)
+			defer log.SetOutput(previousOutput)
+			p := newTestPredictionRuntime()
+			p.desktopContext = func(context.Context, string) (map[string]any, error) { return nil, tc.err }
+			runtime := &codexBackendRuntime{predictions: p}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			if tc.cancel {
+				cancel()
+			}
+			job := &predictionJob{ctx: ctx, command: predictionRequest()}
+			controls := runtime.predictionControlsForJob(job, "sensitive-token", predictionIdentity{UserID: "sensitive-user", AccountID: "sensitive-account"}, predictionRouting{})
+			if controls.Evaluated {
+				t.Fatal("desktop context failure allowed evaluated controls")
+			}
+			output := logs.String()
+			if strings.Contains(output, "stage=desktop-context error_type=") != tc.wantLogged {
+				t.Fatalf("unexpected desktop context diagnostic: %q", output)
+			}
+			if strings.Contains(output, "sensitive-") || (!tc.wantLogged && output != "") {
+				t.Fatalf("desktop context diagnostic leaked details or logged cancellation: %q", output)
+			}
+		})
 	}
 }

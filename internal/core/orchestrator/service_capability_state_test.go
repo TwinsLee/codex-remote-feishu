@@ -66,9 +66,8 @@ func TestCapabilityStateStoresStateOnlyWithoutUIEvents(t *testing.T) {
 	}
 }
 
-func TestCapabilityStateProjectsMCPStartupFailureToAffectedSurface(t *testing.T) {
-	now := time.Date(2026, 7, 17, 18, 5, 0, 0, time.UTC)
-	svc := newServiceForTest(&now)
+func newMCPStartupServiceForTest(now *time.Time) *Service {
+	svc := newServiceForTest(now)
 	svc.UpsertInstance(&state.InstanceRecord{
 		InstanceID: "inst-1",
 		Online:     true,
@@ -84,6 +83,63 @@ func TestCapabilityStateProjectsMCPStartupFailureToAffectedSurface(t *testing.T)
 		RouteMode:          state.RouteModePinned,
 	}
 	svc.threadClaims["thread-1"] = &threadClaimRecord{ThreadID: "thread-1", InstanceID: "inst-1", SurfaceSessionID: "surface-1"}
+	return svc
+}
+
+func TestCapabilityStateCodexAppsExpiredStartup(t *testing.T) {
+	const expired = `MCP startup failed: unexpected server response: HTTP 401: {"error":{"code":"token_expired"}}`
+	for _, tc := range []struct {
+		name, server, detail, reason, wantCode string
+	}{
+		{"recovered", "codex_apps", "", "", ""},
+		{"timeout after expiry", "codex_apps", "startup timed out", "", "codex_mcp_server_failed"},
+		{"reauthentication", "codex_apps", expired, "reauthenticationRequired", "codex_mcp_server_reauth_required"},
+		{"other cause", "codex_apps", expired, "processExited", "codex_mcp_server_failed"},
+		{"other unauthorized", "codex_apps", "HTTP 401: invalid token", "", "codex_mcp_server_failed"},
+		{"other server", "docs", expired, "", "codex_mcp_server_failed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			now := time.Date(2026, 12, 15, 7, 18, 10, 0, time.UTC)
+			svc := newMCPStartupServiceForTest(&now)
+			send := func(server, status, detail, reason string) []eventcontract.Event {
+				return svc.ApplyAgentEvent("inst-1", agentproto.Event{
+					Kind: agentproto.EventCapabilityStateUpdated, ThreadID: "thread-1",
+					CapabilityState: &agentproto.CapabilityStateUpdate{
+						Method: "mcpServer/startupStatus/updated",
+						MCPServerStartupStatus: &agentproto.MCPServerStartupStatus{
+							Name: server, Status: status, Error: detail, FailureReason: reason,
+						},
+					},
+				})
+			}
+			if got := send("codex_apps", "failed", expired, ""); len(got) != 0 {
+				t.Fatalf("ordinary expiry produced %d UI events", len(got))
+			}
+			thread := svc.root.Instances["inst-1"].Threads["thread-1"]
+			if got := thread.LastCapabilityState.MCPServerStartupStatus; got == nil || got.Status != "failed" || got.Error != expired {
+				t.Fatal("startup failure was lost from diagnostic state")
+			}
+			now = now.Add(time.Minute)
+			if got := svc.Tick(now); len(got) != 0 {
+				t.Fatal("ordinary expiry must not schedule a delayed notice")
+			}
+			if tc.wantCode == "" {
+				if events := send(tc.server, "ready", "", ""); len(events) != 0 || thread.LastCapabilityState.MCPServerStartupStatus.Status != "ready" {
+					t.Fatal("recovery should update state silently")
+				}
+				return
+			}
+			got := send(tc.server, "failed", tc.detail, tc.reason)
+			if len(got) != 1 || got[0].Notice == nil || got[0].Notice.Code != tc.wantCode || got[0].SurfaceSessionID != "surface-1" {
+				t.Fatalf("expected immediate %s for surface-1, got %#v", tc.wantCode, got)
+			}
+		})
+	}
+}
+
+func TestCapabilityStateProjectsMCPStartupFailureToAffectedSurface(t *testing.T) {
+	now := time.Date(2026, 7, 17, 18, 5, 0, 0, time.UTC)
+	svc := newMCPStartupServiceForTest(&now)
 
 	events := svc.ApplyAgentEvent("inst-1", agentproto.Event{
 		Kind:     agentproto.EventCapabilityStateUpdated,

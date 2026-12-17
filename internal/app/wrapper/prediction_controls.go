@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log"
 	"strconv"
 	"strings"
 	"time"
@@ -163,6 +164,9 @@ func (r *codexBackendRuntime) predictionControlsForJob(job *predictionJob, token
 	}
 	desktop, err := p.desktopContext(job.ctx, identity.AccountID)
 	if err != nil {
+		if job.ctx.Err() == nil && !errors.Is(err, context.Canceled) {
+			log.Printf("wrapper: prediction unavailable stage=desktop-context error_type=%T", err)
+		}
 		return predictionControls{}
 	}
 	r.mu.Lock()

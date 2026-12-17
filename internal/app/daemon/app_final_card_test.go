@@ -199,7 +199,7 @@ func TestDeliverUIEventRecordsFinalCardAnchorFromPrimaryFinalReply(t *testing.T)
 func TestDeliverUIEventSecondChanceFinalPatchUpdatesSameCardAfterPreviewTimeout(t *testing.T) {
 	gateway := &messageIDAssigningGateway{notify: make(chan struct{}, 8)}
 	previewer := &secondChancePreviewer{
-		secondText: "查看 [设计文档](https://preview/file-1)",
+		secondText: "查看 [设计文档](https://preview/file-1) ![截图](https://preview/screen)",
 		secondDone: make(chan struct{}),
 	}
 	app := New(":0", ":0", gateway, agentproto.ServerIdentity{})
@@ -232,7 +232,7 @@ func TestDeliverUIEventSecondChanceFinalPatchUpdatesSameCardAfterPreviewTimeout(
 			ThreadID:   "thread-1",
 			TurnID:     "turn-1",
 			ItemID:     "item-1",
-			Text:       "查看 [设计文档](/data/dl/droid/docs/design.md)",
+			Text:       "查看 [设计文档](/data/dl/droid/docs/design.md) ![截图](./preview.png)",
 			Final:      true,
 		},
 	}
@@ -252,7 +252,7 @@ func TestDeliverUIEventSecondChanceFinalPatchUpdatesSameCardAfterPreviewTimeout(
 	if ops[1].Kind != feishu.OperationUpdateCard || ops[1].MessageID != "om-card-1" {
 		t.Fatalf("expected async patch to target same final card, got %#v", ops[1])
 	}
-	if ops[1].CardBody != "查看 [设计文档](https://preview/file-1)" {
+	if ops[1].CardBody != "查看 [设计文档](https://preview/file-1) [截图](https://preview/screen)" {
 		t.Fatalf("expected async patch body to use materialized preview link, got %#v", ops[1])
 	}
 }

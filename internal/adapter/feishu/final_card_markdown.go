@@ -1,6 +1,7 @@
 package feishu
 
 import (
+	"regexp"
 	"strings"
 
 	"github.com/kxn/codex-remote-feishu/internal/core/markdown"
@@ -244,8 +245,28 @@ func renderFinalCardMarkdownInline(text string) string {
 			i = close + run
 			continue
 		}
+		if strings.HasPrefix(text[i:], "![") && !escapedImageMarker(text, i) {
+			if end, label, target, ok := markdown.ParseMarkdownLinkAt(text, i+1); ok {
+				rendered := renderFinalCardImage(label, target)
+				// A preceding exclamation mark must not turn the link back into an image.
+				if strings.HasSuffix(out.String(), "!") && strings.HasPrefix(rendered, "[") {
+					out.WriteByte(' ')
+				}
+				out.WriteString(rendered)
+				i = end
+				continue
+			}
+		}
 		if text[i] == '[' {
 			end, label, target, ok := markdown.ParseMarkdownLinkAt(text, i)
+			// A linked image is one clickable label, not two nested links.
+			if ok && strings.HasPrefix(label, "![") && end < len(text) && text[end] == ']' {
+				if outerEnd, outerTarget, linked := markdown.ParseLinkDestinationAt(text, end+1); linked {
+					out.WriteString(renderFinalCardImageLink(label[2:], outerTarget))
+					i = outerEnd
+					continue
+				}
+			}
 			if ok && shouldNeutralizeFinalMarkdownTarget(target) {
 				out.WriteString(renderNeutralizedLocalMarkdownLink(label, target))
 				i = end
@@ -261,6 +282,46 @@ func renderFinalCardMarkdownInline(text string) string {
 		i++
 	}
 	return out.String()
+}
+
+func escapedImageMarker(text string, pos int) bool {
+	start := pos
+	for start > 0 && text[start-1] == '\\' {
+		start--
+	}
+	return (pos-start)%2 != 0
+}
+
+var (
+	feishuImageKey = regexp.MustCompile(`^img_[a-zA-Z0-9_-]+$`)
+	imageLinkTitle = regexp.MustCompile(`\s+(?:"[^"]*"|'[^']*'|\([^()]*\))$`)
+)
+
+func renderFinalCardImage(label, target string) string {
+	// Feishu Markdown takes an uploaded image key here. A preview URL in
+	// this position can cause the platform to reject the entire card.
+	if feishuImageKey.MatchString(target) {
+		return "![" + label + "](" + target + ")"
+	}
+	return renderFinalCardImageLink(label, target)
+}
+
+func renderFinalCardImageLink(label, target string) string {
+	target = imageLinkTitle.ReplaceAllString(strings.TrimSpace(target), "")
+	if strings.HasPrefix(target, "<") && strings.HasSuffix(target, ">") {
+		target = strings.TrimSpace(target[1 : len(target)-1])
+	}
+	if strings.TrimSpace(label) == "" {
+		label = "查看图片"
+	}
+	if target == "" {
+		return label
+	}
+	scheme, _, ok := strings.Cut(target, "://")
+	if ok && (strings.EqualFold(scheme, "http") || strings.EqualFold(scheme, "https")) {
+		return "[" + label + "](" + target + ")"
+	}
+	return renderNeutralizedLocalMarkdownLink(label, target)
 }
 
 func shouldNeutralizeFinalMarkdownTarget(target string) bool {

@@ -288,6 +288,47 @@ func TestFinalDeliveryLateACKDoesNotRestoreDetachedCardOwner(t *testing.T) {
 	}
 }
 
+type finalImagePreviewPublisher struct{}
+
+func (finalImagePreviewPublisher) IssueScopePrefix(context.Context, previewpkg.WebPreviewGrantRequest) (string, error) {
+	return "https://preview.example/g/test/", nil
+}
+
+func TestFinalDeliveryFreezesImagePreviewAsLink(t *testing.T) {
+	g := &finalDeliveryGateway{failures: 1}
+	a, event := finalDeliveryTestApp(t, g)
+	root := a.headlessRuntime.Paths.StateDir
+	for name, data := range map[string]string{"index.html": "<html>demo</html>", "preview.png": "\x89PNG\r\n\x1a\n"} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	previewer := previewpkg.NewDriveMarkdownPreviewer(nil, previewpkg.MarkdownPreviewConfig{
+		ProcessCWD: root, StatePath: filepath.Join(root, "preview.json"), CacheDir: filepath.Join(root, "cache"),
+	})
+	a.SetFinalBlockPreviewer(previewer)
+	previewer.SetWebPreviewPublisher(finalImagePreviewPublisher{})
+	event.Block.Text = "[原型](<./index.html>)\n\n![截图](<./preview.png>)\n\n正文"
+	if err := a.deliverUIEvent(event); err == nil {
+		t.Fatal("expected the first delivery to fail")
+	}
+	record := pendingFinalForTest(t, a)
+	if len(record.Parts) != 1 || record.Parts[0].MessageID != "" {
+		t.Fatal("expected one pending card")
+	}
+	card := record.Parts[0].Message.Content
+	if !strings.Contains(card, "[原型](https://preview.example/") || !strings.Contains(card, "[截图](https://preview.example/") ||
+		strings.Contains(card, "![") || !strings.Contains(card, "正文") {
+		t.Fatalf("expected both preview links and the original prose in the frozen card: %s", card)
+	}
+	if err := retryFinalForTest(t, a, record.ID); err != nil {
+		t.Fatal(err)
+	}
+	if len(g.attempts) != 2 || g.attempts[1].FrozenMessage.Content != card || !pendingFinalForTest(t, a).complete() {
+		t.Fatal("retry must send the same safe card and record its acknowledgement")
+	}
+}
+
 func TestFinalDeliveryPreservesSecondChancePreview(t *testing.T) {
 	g := &finalDeliveryGateway{delivered: make(chan struct{}, 8)}
 	a, event := finalDeliveryTestApp(t, g)

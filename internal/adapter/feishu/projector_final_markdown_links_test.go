@@ -10,6 +10,55 @@ import (
 	"github.com/kxn/codex-remote-feishu/internal/core/render"
 )
 
+func TestFinalCardImageDestinations(t *testing.T) {
+	for _, tc := range []struct{ name, source, want string }{
+		{"preview", "前![截图](https://example.org/a(b)?x=1&y=2)后", "前[截图](https://example.org/a(b)?x=1&y=2)后"},
+		{"empty label", "![](<http://example.org/img>)", "[查看图片](http://example.org/img)"},
+		{"local", "![截图](<./my image.png>)", "截图 (`./my image.png`)"},
+		{"image key", "![图](img_v3_02ab-1234)", "![图](img_v3_02ab-1234)"},
+		{"local filename", "![图](img_123.png)", "图 (`img_123.png`)"},
+		{"inline code", "`![图](https://example.org/p)`", "`![图](https://example.org/p)`"},
+		{"fence", "```md\n![图](https://example.org/p)\n```", "```md\n![图](https://example.org/p)\n```"},
+		{"escaped", `\![图](https://example.org/p)`, `\![图](https://example.org/p)`},
+		{"linked image", "[![图](https://example.org/p)](https://example.org/page)", "[图](https://example.org/page)"},
+		{"mixed", "[原型](https://example.org/page) ![截图](https://example.org/p)", "[原型](https://example.org/page) [截图](https://example.org/p)"},
+		{"double escape", `\\![图](https://example.org/p)`, `\\[图](https://example.org/p)`},
+		{"punctuation before image", "OK!![图](https://example.org/p)", "OK! [图](https://example.org/p)"},
+		{"image title", `![截图](https://example.org/p "Screenshot")`, "[截图](https://example.org/p)"},
+		{"incomplete", "![图](未完成", "![图](未完成"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ops := NewProjector().ProjectEvent("chat-1", eventcontract.Event{
+				Payload: eventcontract.BlockCommittedPayload{Block: render.Block{
+					Kind: render.BlockAssistantMarkdown, Final: true, Text: tc.source,
+				}},
+			})
+			if len(ops) != 1 || ops[0].FinalSourceBody() != tc.source {
+				t.Fatal("expected one card with original preview source")
+			}
+			if got := renderedMarkdownElementContents(t, ops[0]); len(got) != 1 || got[0] != tc.want {
+				t.Fatalf("rendered %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestFinalCardImageOnContinuation(t *testing.T) {
+	body := strings.Repeat(strings.Repeat("普通段落。", 800)+"\n\n", 3) + "![截图](https://example.org/screen)"
+	ops := NewProjector().ProjectEvent("chat-1", eventcontract.Event{
+		Payload: eventcontract.BlockCommittedPayload{Block: render.Block{
+			Kind: render.BlockAssistantMarkdown, Final: true, Text: body,
+		}},
+	})
+	if len(ops) < 2 {
+		t.Fatal("expected a continuation card")
+	}
+	last, err := FreezeMessageOperation(ops[len(ops)-1])
+	if err != nil || !strings.Contains(last.Content, "[截图](https://example.org/screen)") || strings.Contains(last.Content, "![") {
+		t.Fatalf("missing picture link on continuation card: %v", err)
+	}
+}
+
 func TestProjectFinalAssistantBlockPreservesExplicitRemoteMarkdownLinks(t *testing.T) {
 	projector := NewProjector()
 	ops := projector.ProjectEvent("chat-1", eventcontract.Event{

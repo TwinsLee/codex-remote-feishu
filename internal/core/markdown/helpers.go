@@ -140,10 +140,20 @@ func ParseMarkdownLinkAt(text string, start int) (end int, label, target string,
 		return 0, "", "", false
 	}
 	labelEnd += start + 1
-	if labelEnd+1 >= len(text) || text[labelEnd+1] != '(' {
+	end, target, ok = ParseLinkDestinationAt(text, labelEnd+1)
+	if !ok {
 		return 0, "", "", false
 	}
-	targetStart := labelEnd + 2
+	return end, text[start+1 : labelEnd], target, true
+}
+
+// ParseLinkDestinationAt reads the parenthesized target after a link label.
+// The returned end is exclusive, including the closing parenthesis.
+func ParseLinkDestinationAt(text string, start int) (end int, target string, ok bool) {
+	if start < 0 || start >= len(text) || text[start] != '(' {
+		return 0, "", false
+	}
+	targetStart := start + 1
 	depth := 0
 	for i := targetStart; i < len(text); i++ {
 		switch text[i] {
@@ -155,10 +165,10 @@ func ParseMarkdownLinkAt(text string, start int) (end int, label, target string,
 			depth++
 		case ')':
 			if depth == 0 {
-				return i + 1, text[start+1 : labelEnd], text[targetStart:i], true
+				return i + 1, text[targetStart:i], true
 			}
 			depth--
 		}
 	}
-	return 0, "", "", false
+	return 0, "", false
 }

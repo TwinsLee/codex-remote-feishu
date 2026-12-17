@@ -151,6 +151,7 @@ func TestAdminRuntimeRequirementsAcceptManagedShimBundleFallback(t *testing.T) {
 func TestAdminRuntimeRequirementsFailWhenCodexPointsBackToCurrentBinary(t *testing.T) {
 	home := t.TempDir()
 	setTestHome(t, home)
+	t.Setenv(config.OpenCodeBinaryEnv, filepath.Join(home, "missing-opencode"))
 	t.Setenv(config.ClaudeBinaryEnv, "")
 	withRuntimeRequirementsClaudeResolver(t, func(env []string) (string, error) {
 		_ = env
@@ -185,7 +186,7 @@ func TestAdminRuntimeRequirementsFailWhenCodexPointsBackToCurrentBinary(t *testi
 		t.Fatalf("claude_binary status = %q, want fail in isolated env", got)
 	}
 	if payload.Ready {
-		t.Fatalf("expected runtime requirements to fail without usable Codex or Claude, got %#v", payload)
+		t.Fatalf("expected runtime requirements to fail without any usable backend, got %#v", payload)
 	}
 }
 
@@ -273,6 +274,7 @@ func TestAdminRuntimeRequirementsFailWhenNeitherCodexNorClaudeIsAvailable(t *tes
 	home := t.TempDir()
 	setTestHome(t, home)
 	t.Setenv("PATH", filepath.Join(home, "missing-bin"))
+	t.Setenv(config.OpenCodeBinaryEnv, filepath.Join(home, "missing-opencode"))
 	t.Setenv(config.ClaudeBinaryEnv, "")
 	withRuntimeRequirementsClaudeResolver(t, func(env []string) (string, error) {
 		_ = env

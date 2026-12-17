@@ -183,6 +183,9 @@ func (a *App) sendFinalDeliveryLocked(ctx context.Context, id string) error {
 		if wait {
 			return fmt.Errorf("final delivery awaits original target recovery")
 		}
+		if record.ReplyToMessageID != "" && a.knownFeishuRecall(record.GatewayID, record.ReplyToMessageID) {
+			return a.stopRecalledDeliveryLocked(record)
+		}
 		now := time.Now().UTC()
 		if record.FirstAttemptAt.IsZero() {
 			record.FirstAttemptAt = now
@@ -219,6 +222,12 @@ func (a *App) sendFinalDeliveryLocked(ctx context.Context, id string) error {
 		err = a.gateway.Apply(applyCtx, ops)
 		a.mu.Lock()
 		if err != nil {
+			if record.ReplyToMessageID != "" && feishu.IsRecalledReply(err) {
+				if current, ok := a.finalDeliveries.records[id]; ok && current.Stopped == "" && !current.complete() {
+					return a.stopRecalledDeliveryLocked(current)
+				}
+				return nil
+			}
 			a.observeFeishuPermissionError(record.GatewayID, err)
 			return err
 		}

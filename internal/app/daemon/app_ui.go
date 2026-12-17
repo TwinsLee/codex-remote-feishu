@@ -29,6 +29,9 @@ func (a *App) handleUIEventsLocked(ctx context.Context, events []eventcontract.E
 	runtimeNoticesFlushed := make(map[string]bool)
 	for index, event := range events {
 		event = event.Normalized()
+		if event.InputDispatch != nil && !a.allowInputDispatchLocked(event) {
+			continue
+		}
 		if event.DaemonCommand != nil {
 			a.mu.Unlock()
 			followup := a.handleDaemonCommand(*event.DaemonCommand)
@@ -66,6 +69,10 @@ func (a *App) handleUIEventsLocked(ctx context.Context, events []eventcontract.E
 				instanceID = event.QueuedPrompt.InstanceID
 			} else if event.Command.Kind == agentproto.CommandReviewStart {
 				a.service.BindPendingReviewStartCommand(event.SurfaceSessionID, event.Command.CommandID)
+			} else if event.InputDispatch != nil && (event.Command.Kind == agentproto.CommandTurnSteer || event.Command.Kind == agentproto.CommandThreadShellCommand) {
+				if !a.service.BindQueuedActionCommand(event.InputDispatch, event.Command) {
+					continue
+				}
 			} else if event.Command.Kind == agentproto.CommandThreadShellCommand {
 				a.service.BindPendingShellCommand(event.SurfaceSessionID, event.Command.CommandID)
 			} else if !orchestrator.NonTurnAgentCommand(event.Command.Kind) {
@@ -165,6 +172,11 @@ func (a *App) handleUIEventsLocked(ctx context.Context, events []eventcontract.E
 			a.recordUpgradeResultDeliveryFailureLocked(event, err, time.Now())
 			a.queueGatewayFailureNotice(event, err)
 			continue
+		}
+		if p := event.PendingInput; p != nil && p.QueueOn && a.knownFeishuRecall(event.GatewayID, p.SourceMessageID) {
+			if followup := a.service.DiscardRecalledPending(surfaceID, p.SourceMessageID); len(followup) > 0 {
+				a.handleUIEventsLocked(ctx, followup)
+			}
 		}
 		deliveredAt := time.Now()
 		a.ackUpgradeResultDeliveryLocked(event)

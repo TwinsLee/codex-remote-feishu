@@ -27,12 +27,17 @@ const (
 
 func (g *LiveGateway) Start(ctx context.Context, handler ActionHandler) error {
 	g.refreshBotIdentity(ctx)
-	inboundLane := gatewaypkg.NewSurfaceInboundLane(ctx, g.inboundEnv(), gatewayDispatcher(handler))
+	messages := gatewayDispatcher(g.filterRecalled(handler))
+	inboundLane := gatewaypkg.NewSurfaceInboundLane(ctx, g.inboundEnv(), messages)
 	dispatch := dispatcher.NewEventDispatcher("", "")
 	dispatch.OnP2MessageReceiveV1(func(ctx context.Context, event *larkim.P2MessageReceiveV1) error {
-		return gatewaypkg.HandleInboundMessageEvent(ctx, g.inboundEnv(), event, inboundLane, gatewayDispatcher(handler))
+		if event != nil && event.Event != nil && event.Event.Message != nil && event.Event.Message.MessageId != nil && g.knownRecall(*event.Event.Message.MessageId) {
+			return nil
+		}
+		return gatewaypkg.HandleInboundMessageEvent(ctx, g.inboundEnv(), event, inboundLane, messages)
 	})
 	dispatch.OnP2MessageRecalledV1(func(ctx context.Context, event *larkim.P2MessageRecalledV1) error {
+		g.observeRecall(event)
 		return gatewaypkg.HandleInboundMessageRecalledEvent(ctx, g.inboundEnv(), event, inboundLane, gatewayDispatcher(handler))
 	})
 	dispatch.OnP2MessageReactionCreatedV1(func(ctx context.Context, event *larkim.P2MessageReactionCreatedV1) error {
@@ -149,6 +154,9 @@ func (g *LiveGateway) SetStateHook(hook func(GatewayState, error)) {
 
 func (g *LiveGateway) emitState(state GatewayState, err error) {
 	g.mu.Lock()
+	if state == GatewayStateConnected {
+		g.connectedAt = time.Now()
+	}
 	hook := g.stateHook
 	g.mu.Unlock()
 	if hook != nil {
@@ -344,11 +352,15 @@ func (g *LiveGateway) applyOne(ctx context.Context, operation *Operation) error 
 		g.mu.Unlock()
 		return nil
 	case OperationAddReaction:
-		if operation.MessageID == "" {
+		if operation.MessageID == "" || g.knownRecall(operation.MessageID) {
 			return nil
 		}
 		resp, err := g.createReactionFn(ctx, operation.MessageID, operation.EmojiType)
 		if err != nil {
+			if recalledReactionTarget(resp) {
+				g.rememberRecall(operation.MessageID)
+				return nil
+			}
 			if resp != nil && ignoredMissingReactionCreateError(resp.Code, resp.Msg) {
 				return nil
 			}
@@ -369,7 +381,10 @@ func (g *LiveGateway) applyOne(ctx context.Context, operation *Operation) error 
 		}
 		resp, err := g.deleteReactionFn(ctx, operation.MessageID, reactionID)
 		if err != nil {
-			if resp != nil && ignoredMissingReactionDeleteError(resp.Code, resp.Msg) {
+			if resp != nil && resp.Code == 230011 {
+				g.rememberRecall(operation.MessageID)
+			}
+			if resp != nil && (resp.Code == 230011 || ignoredMissingReactionDeleteError(resp.Code, resp.Msg)) {
 				g.mu.Lock()
 				delete(g.reactions, reactionKey(operation.MessageID, operation.EmojiType))
 				g.mu.Unlock()

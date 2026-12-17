@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"sync"
+	"time"
 
 	lark "github.com/larksuite/oapi-sdk-go/v3"
 	larkim "github.com/larksuite/oapi-sdk-go/v3/service/im/v1"
@@ -58,11 +59,13 @@ type LiveGateway struct {
 	createReactionFn   func(context.Context, string, string) (*larkim.CreateMessageReactionResp, error)
 	deleteReactionFn   func(context.Context, string, string) (*larkim.DeleteMessageReactionResp, error)
 
-	mu        sync.Mutex
-	stateHook func(GatewayState, error)
-	reactions map[string]string
-	messages  map[string]string
-	botOpenID string
+	mu          sync.Mutex
+	stateHook   func(GatewayState, error)
+	reactions   map[string]string
+	messages    map[string]string
+	connectedAt time.Time
+	recalls     map[string]time.Time
+	botOpenID   string
 }
 
 type gatewayMessage struct {

@@ -1,8 +1,8 @@
 # Feishu 卡片 UI 状态机
 
 > Type: `general`
-> Updated: `2026-12-15`
-> Summary: 普通过程消息投递异常只记日志，最终卡片将图片预览网址显示为可点击的链接。
+> Updated: `2026-12-18`
+> Summary: 撤回未下发的消息会取消排队，最终卡片在确认原消息已撤回时停止补投。
 
 ## 1. 文档定位
 
@@ -677,6 +677,7 @@ MCP request 卡片当前新增的可视语义：
 - 最终答复另有 daemon 输出投递回执，和 `ThreadReplayRecord` 的离线 thread catch-up 分开：
   - 仅处理 `block.committed + Block.Final`，在耗时预览前保存原答复；冻结最终 wire payload、reply/create lane、原收件地址、bot 身份及原 surface route。review 输出 thread 与 parent selection 分开保存。
   - 每段使用固定 UUID；缺少非空 `message_id`、权限错误或网络结果不明均不能 ACK。逐段 ACK 后才前进，可靠 final 的 reply 不自动回退 create；普通 timeline/notice 的既有回退保持原合同。
+  - 原消息已有撤回记录，或回复接口明确返回 `230011` 时，停止向该消息投递，清除对应的待发失败提示，不转发到聊天主窗口，不将未送达部分标记为成功。已执行的任务不受影响。
   - 自动补投只在 50 分钟预算和原目标有效时进行；detach/use/清空/身份退休可取消，群聊最近 actor 的变化不能取消。晚到 ACK 不重新建立旧 card owner；重启补投保留原 `daemon_lifecycle_id`，旧按钮继续按原 freshness 失效。
   - 主卡 ACK 后保留既有 second-chance preview patch，仍只更新已 ACK 的主卡；不复制审批、选择或进度卡，不重放模型、工具或命令。清除该 final 自己尚未投递的错误通知时，只有被移除项正是当前发送队头才退休在飞 notice flush；保留无关队头的成功 ACK，不能误删或重复其他通知。
   - 详细持久化、容量及时间边界见[远程面状态机第 2.6 节](./remote-surface-state-machine.md#26-飞书认证与最终答复投递)。飞书 [发送消息 UUID](https://open.feishu.cn/document/server-docs/im-v1/message/create) 的去重范围是一小时，不能用于无限期重试。
@@ -712,6 +713,7 @@ MCP request 卡片当前新增的可视语义：
   - 若 `VS Code` 兼容修复、`open VS Code` prompt、恢复成功/失败或 `not_attached_vscode` guidance 已经拥有当前 surface 的 active `vscode guidance card`，daemon 会先把 notice 改写成 patchable direct-command card 并回写同一张 guidance card；只有没有可复用 guidance card 的后台 runtime 路径才会落到这条独立车道
 - 这些真正的 global runtime 系统提示不会借用 final-card anchor 或 turn reply-chain；它们仍作为独立系统提示出现在主时间线
 - `/cron`、`/upgrade`、`/debug` 的 stamped 菜单入口与 stamped page callback，当前都会直接把下一张 page 或结果卡同位替回当前卡，不再先外跳 append 一张独立状态/输入卡。
+- 举手（`OneSecond`）表示收到输入。实际排队的消息在显示托腮（`THINKING`）前复查撤回状态。加表情时明确发现已撤回也会阻止尚未下发的输入。批量追加的点赞只对应被执行端接受的消息。执行边界以命令下发为准，表情显示可能有延迟。
 - “命令已提交”锚点卡当前只剩少量命令继续使用（主要是 `/use`、`/useall`）；这批锚点卡会在短延时后尝试 best-effort 自动撤回，撤回失败时仅静默降级，不影响主流程。
 - 这条路径不会改变产品动作 owner；参数卡 apply、VS Code 菜单 handoff 与迁移卡收口都不复用“命令已提交”锚点，而是由产品 handler 直接返回可 replace / patch 的结果卡。
 - 共享过程卡（当前承载 `exec_command` / `web_search` / `mcp_tool_call` / `dynamic_tool_call` / `file_change` / `context_compaction` / `reasoning_summary` / `model_reconnect`）不走 callback replace，也不属于旧卡 freshness 判定面：

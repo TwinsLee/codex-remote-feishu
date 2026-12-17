@@ -87,7 +87,7 @@ func (c *MultiGatewayController) Apply(ctx context.Context, operations []Operati
 			}
 		}
 		err := target.Runtime.Apply(ctx, group)
-		if err != nil || messageDelivery {
+		if (err != nil || messageDelivery) && !IsRecalledReply(err) {
 			c.recordDeliveryResult(target, err)
 		}
 		if err != nil {

@@ -97,6 +97,7 @@ func (s *Service) maybeAutoSteerReply(surface *state.SurfaceConsoleRecord, actio
 	events = append(events, eventcontract.Event{
 		Kind:             eventcontract.KindAgentCommand,
 		SurfaceSessionID: surface.SurfaceSessionID,
+		InputDispatch:    &eventcontract.InputDispatchRef{InstanceID: inst.InstanceID, QueueItemIDs: []string{item.ID}},
 		Command: &agentproto.Command{
 			Kind: agentproto.CommandTurnSteer,
 			Origin: agentproto.Origin{

@@ -148,7 +148,11 @@ func (s *Service) failSurfaceActiveQueueItem(surface *state.SurfaceConsoleRecord
 	if surface == nil || item == nil {
 		return nil
 	}
-	item.Status = state.QueueItemFailed
+	return s.closeUnsentQueueItem(surface, item, state.QueueItemFailed, notice, tryDispatchNext)
+}
+
+func (s *Service) closeUnsentQueueItem(surface *state.SurfaceConsoleRecord, item *state.QueueItemRecord, status state.QueueItemStatus, notice *control.Notice, tryDispatchNext bool) []eventcontract.Event {
+	item.Status = status
 	if queuedItemPromptDispatchPlan(item).Purpose == agentproto.PromptPurposeReview && surface.ReviewSession != nil && surface.ReviewSession.Phase == state.ReviewSessionPhasePending {
 		s.clearPendingReviewStart(surface)
 		s.releaseFeishuRoomReviewReservations(surface)
@@ -173,6 +177,7 @@ func (s *Service) failSurfaceActiveQueueItem(surface *state.SurfaceConsoleRecord
 		QueueItemID: item.ID,
 		Status:      string(item.Status),
 		TypingOff:   true,
+		QueueOff:    status == state.QueueItemDiscarded,
 	}, queueItemSourceMessageIDs(item))
 	if notice != nil && (strings.TrimSpace(notice.Code) != "" || strings.TrimSpace(notice.Title) != "" || strings.TrimSpace(notice.Text) != "") {
 		events = append(events, eventcontract.Event{

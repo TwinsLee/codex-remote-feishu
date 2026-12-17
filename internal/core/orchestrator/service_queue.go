@@ -397,7 +397,14 @@ func (s *Service) dispatchNextWithOptions(surface *state.SurfaceConsoleRecord, o
 	if prediction := s.predictions[surface.SurfaceSessionID]; prediction != nil && prediction.SendQueueItemID == item.ID {
 		dispatch.QueuedPrompt = &eventcontract.QueuedPromptRef{InstanceID: prediction.InstanceID, QueueItemID: item.ID}
 	}
-	return append(events, dispatch)
+	events = append(events, dispatch)
+	if item.SourceKind == state.QueueItemSourceUser && item.SourceMessageID != "" && dispatch.QueuedPrompt == nil {
+		ref := &eventcontract.InputDispatchRef{InstanceID: inst.InstanceID, QueueItemIDs: []string{item.ID}, Waited: !opts.suppressesQueuedStartNotice(item)}
+		for i := range events {
+			events[i].InputDispatch = ref
+		}
+	}
+	return events
 }
 
 func (s *Service) promptSendCommandFromQueueItem(surface *state.SurfaceConsoleRecord, item *state.QueueItemRecord, actorUserID, originMessageID string) *agentproto.Command {

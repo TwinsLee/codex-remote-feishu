@@ -308,6 +308,10 @@ func (g *LiveGateway) parsePostInputs(ctx context.Context, messageID, rawContent
 }
 
 func (g *LiveGateway) fetchMessage(ctx context.Context, messageID string) (*gatewayMessage, error) {
+	return g.fetchMessageWithRetry(ctx, messageID, RetrySafe)
+}
+
+func (g *LiveGateway) fetchMessageWithRetry(ctx context.Context, messageID string, retry RetryPolicy) (*gatewayMessage, error) {
 	resp, err := DoSDK(ctx, g.broker, CallSpec{
 		GatewayID: g.config.GatewayID,
 		API:       "im.v1.message.get",
@@ -316,7 +320,7 @@ func (g *LiveGateway) fetchMessage(ctx context.Context, messageID string) (*gate
 		ResourceKey: FeishuResourceKey{
 			MessageID: messageID,
 		},
-		Retry:      RetrySafe,
+		Retry:      retry,
 		Permission: PermissionCooldownOnly,
 	}, func(callCtx context.Context, client *lark.Client) (*larkim.GetMessageResp, error) {
 		resp, err := client.Im.V1.Message.Get(callCtx, larkim.NewGetMessageReqBuilder().

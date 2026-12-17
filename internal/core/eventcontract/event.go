@@ -40,6 +40,14 @@ type QueuedPromptRef struct {
 	QueueItemID string
 }
 
+// InputDispatchRef ties pre-send UI and command events to the same reserved
+// queue entries. It never crosses the agent protocol boundary.
+type InputDispatchRef struct {
+	InstanceID   string
+	QueueItemIDs []string
+	Waited       bool
+}
+
 type Event struct {
 	Kind                     Kind
 	GatewayID                string
@@ -75,6 +83,7 @@ type Event struct {
 	FinalTurnSummary         *control.FinalTurnSummary
 	Command                  *agentproto.Command
 	QueuedPrompt             *QueuedPromptRef
+	InputDispatch            *InputDispatchRef `json:"-"`
 	DaemonCommand            *control.DaemonCommand
 	Meta                     EventMeta
 	Payload                  Payload

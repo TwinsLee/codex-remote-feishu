@@ -567,6 +567,7 @@ func (s *Service) handleApplauseReaction(surface *state.SurfaceConsoleRecord, ac
 		events = append(events, eventcontract.Event{
 			Kind:             eventcontract.KindAgentCommand,
 			SurfaceSessionID: surface.SurfaceSessionID,
+			InputDispatch:    &eventcontract.InputDispatchRef{InstanceID: inst.InstanceID, QueueItemIDs: []string{item.ID}, Waited: true},
 			Command: &agentproto.Command{
 				Kind: agentproto.CommandThreadShellCommand,
 				Origin: agentproto.Origin{
@@ -690,6 +691,7 @@ func (s *Service) dispatchSteerCandidates(
 	return []eventcontract.Event{{
 		Kind:             eventcontract.KindAgentCommand,
 		SurfaceSessionID: surface.SurfaceSessionID,
+		InputDispatch:    &eventcontract.InputDispatchRef{InstanceID: inst.InstanceID, QueueItemIDs: queueItemIDs, Waited: true},
 		Command: &agentproto.Command{
 			Kind: agentproto.CommandTurnSteer,
 			Origin: agentproto.Origin{
@@ -717,7 +719,13 @@ func (s *Service) handleMessageRecalled(surface *state.SurfaceConsoleRecord, tar
 	if activeID := surface.ActiveQueueItemID; activeID != "" {
 		if item := surface.QueueItems[activeID]; item != nil && queueItemHasSourceMessage(item, targetMessageID) {
 			switch item.Status {
-			case state.QueueItemDispatching, state.QueueItemRunning:
+			case state.QueueItemDispatching:
+				if s.unsentUserPrompt(surface, item) {
+					s.discardRecalledSources(surface, item)
+					return s.closeUnsentQueueItem(surface, item, state.QueueItemDiscarded, nil, true)
+				}
+				fallthrough
+			case state.QueueItemRunning:
 				return []eventcontract.Event{{
 					Kind:             eventcontract.KindNotice,
 					SurfaceSessionID: surface.SurfaceSessionID,
@@ -731,14 +739,22 @@ func (s *Service) handleMessageRecalled(surface *state.SurfaceConsoleRecord, tar
 			}
 		}
 	}
+	return s.DiscardRecalledPending(surface.SurfaceSessionID, targetMessageID)
+}
+
+// DiscardRecalledPending also handles a withdrawal learned from a queue reaction.
+// Pre-send and running entries belong to the dispatch path.
+func (s *Service) DiscardRecalledPending(surfaceID, targetMessageID string) []eventcontract.Event {
+	surface := s.root.Surfaces[surfaceID]
+	if surface == nil || targetMessageID == "" {
+		return nil
+	}
 	for _, queueID := range surface.QueuedQueueItemIDs {
 		item := surface.QueueItems[queueID]
 		if item == nil || item.Status != state.QueueItemQueued || !queueItemHasSourceMessage(item, targetMessageID) {
 			continue
 		}
-		item.Status = state.QueueItemDiscarded
-		s.markImagesForMessages(surface, queueItemSourceMessageIDs(item), state.ImageDiscarded)
-		s.markFilesForMessages(surface, queueItemSourceMessageIDs(item), state.FileDiscarded)
+		s.discardRecalledSources(surface, item)
 		surface.QueuedQueueItemIDs = removeString(surface.QueuedQueueItemIDs, item.ID)
 		return s.pendingInputEvents(surface, control.PendingInputState{
 			QueueItemID: item.ID,

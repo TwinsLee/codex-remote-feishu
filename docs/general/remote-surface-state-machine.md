@@ -1,8 +1,8 @@
 # Remote Surface 核心状态机
 
 > Type: `general`
-> Updated: `2026-12-17`
-> Summary: 飞书长连接每次断开后重新随机等待首次重连，只有重连失败才等待完整重试间隔。
+> Updated: `2026-12-18`
+> Summary: 派发前拦截已撤回的飞书输入，保留已经开始的任务，停止向已撤回的原消息补投。
 > 1. visible 但 contract mismatch 的 workspace/session 仍然可见，不会再被 `/list`、`/use`、workspace recency、target picker 直接吞掉；
 > 2. 这些 mismatch 候选不会再假装“可直接接管”；
 > 3. detached `/use`、headless exact-thread restore、workspace attach、startup resume、`/mode` backend switch、`/claudeprofile`、`/codexprofile`、`/opencodeprofile` 现在都会统一先判定 `attach visible compatible / reuse managed compatible / restart managed incompatible / fresh-start matching headless / reject`，而不是各自维护平行 continuation；
@@ -190,6 +190,8 @@ Feishu 群聊 surface 之上现在还有一层 room context coordination record�
 
 9. 会话内 `codex_apps` 启动失败时，若原生事件未提供 `failureReason` 且错误同时包含 `HTTP 401:` 和 `"token_expired"`，保留能力状态，不产生飞书通知，也不占用告警冷却时间。后续就绪照常更新状态。明确要求重新授权、其他失败和工具调用结果均沿用原有处理。
 
+10. 每个网关收到撤回事件时先记住消息 ID，即使原消息尚未到达。记录保留 10 分钟，上限 4096 条，重连后保留，网关换代或进程重启时清空。消息创建早于本次连线时，已有消息处理线程按原 ID 查询一次。仅在返回相同 ID 且 `deleted=true` 或已有明确撤回记录时跳过。普通实时输入不加查询。查询失败、超时或 ID 不符时继续原流程，内容相同的新消息独立处理。
+
 ### 2.5 停服通知与保留的工作目标
 
 - `daemon_shutting_down` 不再仅凭已知私聊身份投递。没有 live attachment、selected thread、workspace continuation、prepared thread 或有效 pending launch，且没有 durable recovery target 的 surface 保持安静；显式 `/detach` / `/workspace detach` 清除恢复目标后不收停服通知。`Abandoning` 也跳过；飞书群聊继续不接收后台停服通知。
@@ -204,6 +206,7 @@ Feishu 群聊 surface 之上现在还有一层 room context coordination record�
 - 所有 `NewLarkClient` 共用一次安装的 SDK token cache；后续客户端构造不重写 SDK 全局 manager。token 的墙钟或单调时钟任一到期即失效。收到明确的 token-invalid 业务码时，只失效该请求实际使用的 bearer；拒绝墓碑防止慢请求把旧 token 写回，沿 SDK 原有两次尝试完成一次刷新，不增加业务请求重放层。认证 HTTP 请求按 endpoint 与凭据指纹合并，取消和响应 Body 分别归各等待者所有。同 AppID 跨 issuer 时禁用该 AppID 的缓存，避免串用 token；不改变配置或凭据。
 - `block.committed + Block.Final` 在配置的 daemon state dir 中建立独立、版本化的 `feishu-final-deliveries.json` 输出回执。先保存完整原答复，再做可选预览改写；只有尚未尝试发送时才能替换预览载荷。记录只保存输出与收件快照，不保存或重放 agent command。保障从回执提交开始，不承诺恢复尚未进入 daemon 回执的后端事件。
 - 原 surface 的选择、backend/profile/workspace、收件地址、bot AppID/durable generation 与实际输出 thread 分别冻结；review branch 不要求等于选中的 parent thread。发送时再次核对 bot 身份和 controller runtime generation，逐段执行固定 reply/create API、固定 payload 与 UUID；只有非空 `message_id` 才逐段落盘 ACK。reply 结果不明、明确错误或原锚点撤回均不自动切换 create，避免确认丢失导致重复发送。已 ACK 的段不重发。
+- 原消息已有明确撤回记录，或 `im.v1.message.reply` 返回 `230011` 时，记录 `reply_target_recalled` 并停止后续补投。保留已送达部分的回执，不计为全部成功，不使网关降级，也不改变任务结果。其他错误仍走既有投递策略。
 - 自动重试使用退避，从回执创建起最多 50 分钟；不依赖健康投影必须为 `connected`。进程内双时钟限制预算，观察到墙钟回拨即停止自动重试；重启只恢复仍在窗口内且原目标仍有效的输出，不启动或重选旧会话。飞书 UUID 去重范围为一小时，不能据此承诺跨任意时钟变化的无限期 exactly-once。
 - `/detach`、清空目标、`/use` 或 backend/profile/workspace 变更会停止不再匹配的待发输出。群聊其他成员仅发消息或 `/status` 不会改变原收件地址，也不会取消答复。bot identity remove/replace 在持久清理阶段确认取消旧输出，写失败阻止身份事务继续；同槽位重建同 AppID 不能复活旧记录。已经发到网络的请求无法撤回，晚到 ACK 只保存投递事实，不重建被清理的卡片 owner。
 - 成功 ACK 后仅清除这条 final 尚未投递的对应失败通知，保留其他错误与已经发出的历史告警。原有主卡 second-chance preview patch 保留；补投不会给旧按钮盖上新 lifecycle，也不补投审批、选择、进度或其他 UI 事件。
@@ -997,6 +1000,12 @@ review mode 第一版当前不是新的 route state，而是挂在 surface 上�
    2. 会发 discard reaction / notice。
 
 当前实现不允许未发送草稿在 route change 时 silently retarget。
+
+**飞书撤回的生效时点**
+
+- 撤回事件或加表情时明确得知原消息已撤回，清理匹配的暂存附件或队列项。普通消息不存在、无权限、网络异常都不能单独作为撤回依据。
+- 实际排过队的用户输入在开始显示处理状态前复查，点赞追加、批量追加和排队命令在下发前复查。每次派发共用 1 秒查询预算，逐条按 ID 读一次，不持有 daemon 锁。查询返回后核对原会话、实例和队列项。直接进入处理的输入只查本地记录。
+- 下发前最后检查撤回记录。尚未绑定命令的排队项可释放占用并继续下一条。批量追加只发送剩余输入，确认回执只认剩余项。已绑定并交给执行端的命令不因撤回而中断，不更改已执行的任务结果。
 
 ### 4.6 queued 点赞 / reply 命中 processing source 的 steering 只升级当前输入，不做隐式重排
 

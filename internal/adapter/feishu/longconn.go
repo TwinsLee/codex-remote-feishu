@@ -49,8 +49,10 @@ type VerifyResult struct {
 }
 
 type gatewayRunnerError struct {
-	code string
-	err  error
+	code              string
+	err               error
+	handshakeStatus   int
+	handshakeAuthCode int
 }
 
 func (e *gatewayRunnerError) Error() string {
@@ -501,18 +503,23 @@ func gatewayWSEventIDs(payload []byte) (string, string) {
 func (r *gatewayWSRunner) handshakeError(resp *http.Response) error {
 	code, _ := strconv.Atoi(resp.Header.Get(larkws.HeaderHandshakeStatus))
 	message := strings.TrimSpace(resp.Header.Get(larkws.HeaderHandshakeMsg))
-	switch code {
-	case larkws.AuthFailed, larkws.Forbidden:
-		return &gatewayRunnerError{
-			code: "auth_failed",
-			err:  fmt.Errorf("handshake failed: code=%d msg=%s", code, message),
-		}
-	default:
-		return &gatewayRunnerError{
-			code: classifyHTTPStatus(resp.StatusCode),
-			err:  fmt.Errorf("handshake failed: status=%d code=%d msg=%s", resp.StatusCode, code, message),
-		}
+	failure := &gatewayRunnerError{
+		code:            classifyHTTPStatus(resp.StatusCode),
+		err:             fmt.Errorf("handshake failed: status=%d code=%d msg=%s", resp.StatusCode, code, message),
+		handshakeStatus: code,
 	}
+	switch code {
+	case larkws.AuthFailed:
+		// Match the Feishu SDK: only a connection limit makes a 514 terminal.
+		failure.handshakeAuthCode, _ = strconv.Atoi(resp.Header.Get(larkws.HeaderHandshakeAuthErrCode))
+		failure.code = "connect_failed"
+		if failure.handshakeAuthCode == larkws.ExceedConnLimit {
+			failure.code = "auth_failed"
+		}
+	case larkws.Forbidden:
+		failure.code = "auth_failed"
+	}
+	return failure
 }
 
 func classifyHTTPStatus(status int) string {

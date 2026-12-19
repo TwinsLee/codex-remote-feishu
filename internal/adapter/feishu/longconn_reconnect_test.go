@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -144,5 +145,74 @@ func TestGatewayWSFailedReconnectKeepsInterval(t *testing.T) {
 	}
 	if attempts.Load() != 4 || ctx.Err() != context.Canceled {
 		t.Fatalf("failed to reconnect after handshake and endpoint errors, attempts=%d, ctx=%v", attempts.Load(), ctx.Err())
+	}
+}
+
+func TestGatewayWSHandshakeAuthRetry(t *testing.T) {
+	for _, tc := range []struct {
+		name, status, authCode string
+		stop                   bool
+	}{
+		{"missing subcode", "514", "", false},
+		{"server error", "514", "1000040343", false},
+		{"invalid subcode", "514", "PRIVATE_VALUE", false},
+		{"connection limit", "514", "1000040350", true},
+		{"forbidden", "403", "", true},
+		{"HTTP forbidden without handshake status", "", "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mux := http.NewServeMux()
+			server := httptest.NewServer(mux)
+			defer server.Close()
+			var attempts atomic.Int32
+			mux.HandleFunc(larkws.GenEndpointUri, func(w http.ResponseWriter, r *http.Request) {
+				_ = json.NewEncoder(w).Encode(larkws.EndpointResp{Data: &larkws.Endpoint{
+					Url: "ws://" + r.Host + "/ws?service_id=1", ClientConfig: &larkws.ClientConfig{},
+				}})
+			})
+			mux.HandleFunc("/ws", func(w http.ResponseWriter, r *http.Request) {
+				if attempts.Add(1) == 1 {
+					w.Header().Set("Handshake-Status", tc.status)
+					w.Header().Set("Handshake-Msg", "PRIVATE_MESSAGE")
+					if tc.authCode != "" {
+						w.Header().Set("Handshake-Autherrcode", tc.authCode)
+					}
+					// HTTP 403 must not override a retryable Feishu handshake status.
+					w.WriteHeader(http.StatusForbidden)
+					return
+				}
+				conn, err := (&websocket.Upgrader{}).Upgrade(w, r, nil)
+				if err == nil {
+					conn.Close()
+				}
+			})
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			var connected bool
+			var diagnostic string
+			runner := newGatewayWSRunner(LiveGatewayConfig{Domain: server.URL}, nil, func(state GatewayState, err error) {
+				if err != nil {
+					diagnostic = gatewayWSErrorClass(err)
+				}
+				if state == GatewayStateConnected {
+					connected = true
+					cancel()
+				}
+			})
+			err := runner.Run(ctx)
+			if tc.stop {
+				if !isGatewayAuthError(err) || attempts.Load() != 1 || connected {
+					t.Fatalf("expected terminal auth failure, attempts=%d err=%v", attempts.Load(), err)
+				}
+			} else if err != nil || attempts.Load() != 2 || !connected {
+				t.Fatalf("expected successful reconnect, attempts=%d err=%v", attempts.Load(), err)
+			}
+			if strings.Contains(diagnostic, "PRIVATE") || (tc.status == "514" && !strings.Contains(diagnostic, "514")) {
+				t.Fatalf("unsafe or incomplete handshake diagnostic: %s", diagnostic)
+			}
+			if _, err := strconv.Atoi(tc.authCode); err == nil && !strings.Contains(diagnostic, tc.authCode) {
+				t.Fatalf("missing numeric handshake subcode: %s", diagnostic)
+			}
+		})
 	}
 }

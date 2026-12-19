@@ -1,8 +1,8 @@
 # Remote Surface 核心状态机
 
 > Type: `general`
-> Updated: `2026-12-18`
-> Summary: 派发前拦截已撤回的飞书输入，保留已经开始的任务，停止向已撤回的原消息补投。
+> Updated: `2026-12-19`
+> Summary: 飞书长连接握手返回 514 时，只有明确超过连接数上限才停止重连。
 > 1. visible 但 contract mismatch 的 workspace/session 仍然可见，不会再被 `/list`、`/use`、workspace recency、target picker 直接吞掉；
 > 2. 这些 mismatch 候选不会再假装“可直接接管”；
 > 3. detached `/use`、headless exact-thread restore、workspace attach、startup resume、`/mode` backend switch、`/claudeprofile`、`/codexprofile`、`/opencodeprofile` 现在都会统一先判定 `attach visible compatible / reuse managed compatible / restart managed incompatible / fresh-start matching headless / reject`，而不是各自维护平行 continuation；
@@ -181,7 +181,8 @@ Feishu 群聊 surface 之上现在还有一层 room context coordination record�
 
 1. gateway 的 `connected` 表示 WebSocket 传输会话已建立，不是平台永远在线或业务消息已接受的证明。连接建立后立即发送协议 ping；每次 ping 写入后，最多等待十秒接收有效协议响应或事件。收到 pong 时先应用服务端下发的心跳配置；即使事件先于 pong 到达，后到的新配置也会重排下一次 ping，连续业务事件不会延后同一周期。独立接收循环处理协议响应，业务 handler 的执行不参与心跳确认。
 2. 心跳无响应或写入失败只关闭当前 WebSocket 会话，唤醒接收循环，由原有 `Run` 重试策略推进 `degraded -> connecting -> connected`；不重建 gateway generation、不 reset inbound lane/dedupe，不修改 surface 的 workspace、thread、queue、claim 或 wrapper。数据帧经过容量为 64 的串行分发队列，worker 跨传输重连保留；已开始的同步 callback 继续等待原 handler 结果，后续动作不能越过它。旧连接已排队但尚未开始的帧跳过且不 ACK，队列满时关闭当前连接且不 ACK，由平台负责重试；不另建重放队列。`Run` 退出（含终止性鉴权失败）取消所拥有的 worker 与 callback context；调用方取消时进入 `stopped`，不再重连。
-3. WebSocket 写入最长十秒，获取长连接地址的 HTTP 请求最长三十秒，更短的调用方 deadline 继续优先。首次连接失败或已建立的连接断开时，Remote 按飞书 Go SDK 的方式，从零到服务端下发的 `ReconnectNonce` 秒之间随机选取毫秒数（不含上限，非正值立即尝试）。若重连时获取地址失败或 WebSocket 握手失败，下一次尝试等待完整的 `ReconnectInterval`。只有握手成功才结束本轮重试，之后再次断线重新随机等待。未取得服务端配置时，首次随机等待上限为 30 秒，后续间隔为 120 秒。等待可由上下文取消，鉴权失败仍停止重连。此路径不拉取聊天历史或重放任务。
+3. WebSocket 写入最长十秒，获取长连接地址的 HTTP 请求最长三十秒，更短的调用方 deadline 继续优先。首次连接失败或已建立的连接断开时，Remote 按飞书 Go SDK 的方式，从零到服务端下发的 `ReconnectNonce` 秒之间随机选取毫秒数（不含上限，非正值立即尝试）。若重连时获取地址失败或 WebSocket 握手失败，下一次尝试等待完整的 `ReconnectInterval`。只有握手成功才结束本轮重试，之后再次断线重新随机等待。未取得服务端配置时，首次随机等待上限为 30 秒，后续间隔为 120 秒。等待可由上下文取消。此路径不拉取聊天历史或重放任务。
+   - WebSocket 握手返回 `514` 时，按飞书 Go SDK 读取 `Handshake-Autherrcode`。只有子码 `1000040350`（连接数超限）才停止重连。其他子码、缺失或无法解析时沿用现有重连间隔，即使 HTTP 状态为 403。握手状态 `403` 仍停止重连。获取连接地址时的鉴权规则不变。
 4. 标准日志保留 `feishu ws state`、`heartbeat failed/timeout`、`received` 与 `ack` 记录；接收日志在入分发队列前记录，分片帧可能只有 frame/trace 标识，ACK 使用拼装后的 event/message 标识。只输出标识、ACK 状态、耗时及错误类别/数值码，不输出消息正文、验证 token、凭据、对端错误原文或完整连接 URL。连接恢复后清除当前状态错误不再抹去历史故障证据。
 5. 本地探测恢复不改变飞书平台已经排定的事件重试时间，不主动拉取历史消息、补发或重放用户命令。是否真正投递仍应关联平台事件记录、本地 `received`、`ack` 及后续 surface action，而不是只看 `connected`。
 6. controller 分别保存传输状态/错误与最近的出站错误，再投影既有 `GatewayStatus`；传输错误优先，传输 `connected` 但出站失败时投影 `degraded`。当前 runtime 后续消息发送或卡片更新成功会清除出站错误，只有传输也已连接才恢复 `connected`；不会更新 `LastConnectedAt`，也不会掩盖真正的断线、鉴权失败或停止状态。成功的读取、reaction/delete 批次或空操作不作为消息重新送达的证明。

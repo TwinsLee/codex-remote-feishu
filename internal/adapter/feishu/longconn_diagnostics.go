@@ -18,6 +18,13 @@ func gatewayWSErrorClass(err error) string {
 		return "none"
 	}
 	if gatewayErr, ok := err.(*gatewayRunnerError); ok {
+		if gatewayErr.handshakeStatus != 0 {
+			class := fmt.Sprintf("%s:handshake_%d", gatewayErr.Code(), gatewayErr.handshakeStatus)
+			if gatewayErr.handshakeAuthCode != 0 {
+				class += fmt.Sprintf(":auth_%d", gatewayErr.handshakeAuthCode)
+			}
+			return class
+		}
 		return gatewayErr.Code() + ":" + gatewayWSErrorClass(gatewayErr.Unwrap())
 	}
 	var closeErr *websocket.CloseError

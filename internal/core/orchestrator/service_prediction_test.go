@@ -7,6 +7,7 @@ import (
 	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
 	"github.com/kxn/codex-remote-feishu/internal/core/control"
 	"github.com/kxn/codex-remote-feishu/internal/core/eventcontract"
+	"github.com/kxn/codex-remote-feishu/internal/core/state"
 )
 
 const predictionRequestKind agentproto.CommandKind = "thread.prediction.request"
@@ -26,7 +27,7 @@ func predictionTestSetup(t *testing.T) (*Service, string, string) {
 	return svc, surfaceID, instanceID
 }
 
-func predictionCompleteTurn(t *testing.T, svc *Service, surfaceID, instanceID string) []eventcontract.Event {
+func predictionCompleteTurn(t *testing.T, svc *Service, surfaceID, instanceID string, duringTurn ...agentproto.Event) []eventcontract.Event {
 	t.Helper()
 	input := svc.ApplySurfaceAction(control.Action{Kind: control.ActionTextMessage, SurfaceSessionID: surfaceID,
 		ChatID: "chat-1", ActorUserID: "user-1", MessageID: "om-input", Text: "检查一下实现"})
@@ -35,8 +36,12 @@ func predictionCompleteTurn(t *testing.T, svc *Service, surfaceID, instanceID st
 	}
 	initiator := agentproto.Initiator{Kind: agentproto.InitiatorRemoteSurface, SurfaceSessionID: surfaceID}
 	svc.ApplyAgentEvent(instanceID, agentproto.Event{Kind: agentproto.EventTurnStarted, ThreadID: "thread-1", TurnID: "turn-1", Initiator: initiator})
+	var events []eventcontract.Event
+	for _, event := range duringTurn {
+		events = append(events, svc.ApplyAgentEvent(instanceID, event)...)
+	}
 	svc.ApplyAgentEvent(instanceID, agentproto.Event{Kind: agentproto.EventItemCompleted, ThreadID: "thread-1", TurnID: "turn-1", ItemID: "answer", ItemKind: "agent_message", Metadata: map[string]any{"text": "检查完成，测试已通过。"}})
-	return svc.ApplyAgentEvent(instanceID, agentproto.Event{Kind: agentproto.EventTurnCompleted, ThreadID: "thread-1", TurnID: "turn-1", Status: "completed", Initiator: initiator})
+	return append(events, svc.ApplyAgentEvent(instanceID, agentproto.Event{Kind: agentproto.EventTurnCompleted, ThreadID: "thread-1", TurnID: "turn-1", Status: "completed", Initiator: initiator})...)
 }
 
 func predictionTestResult(t *testing.T, commandID, sourceTurnID, suggestion string) agentproto.Event {
@@ -234,26 +239,66 @@ func TestPredictionUnsupportedAndInvalidResultsDoNotAffectMainTurn(t *testing.T)
 	}
 }
 
-func TestPredictionSkipsAsyncQuestionsAndActiveGoal(t *testing.T) {
-	for _, blocker := range []string{"question", "goal"} {
+func TestPredictionSkipsPendingApprovalAndActiveGoal(t *testing.T) {
+	for _, blocker := range []string{"approval", "goal"} {
 		t.Run(blocker, func(t *testing.T) {
 			svc, sid, iid := predictionTestSetup(t)
-			// Evaluate the admission boundary using the same completed source.
-			predictionCompleteTurn(t, svc, sid, iid)
-			p := svc.predictions[sid]
-			if p == nil {
-				t.Fatal("missing prediction")
+			request := findAgentCommand(predictionCompleteTurn(t, svc, sid, iid), predictionRequestKind)
+			if request == nil {
+				t.Fatal("missing prediction request")
 			}
 			if blocker == "goal" {
 				svc.root.Instances[iid].Threads["thread-1"].ThreadGoal = &agentproto.ThreadGoalUpdate{Status: "active"}
 			} else {
-				ui := svc.ensureSurfaceUIRuntime(svc.root.Surfaces[sid])
-				ui.AsyncUserInputs = map[string]*asyncUserInputRecord{"question": {ThreadID: "thread-1"}}
+				enqueuePendingRequest(svc.root.Surfaces[sid], &state.RequestPromptRecord{
+					RequestID: "confirm", RequestType: "approval", ThreadID: "thread-1", InstanceID: iid,
+				})
 			}
-			result := svc.ApplyAgentEvent(iid, predictionTestResult(t, p.ID, "turn-1", "不应盖过问题"))
+			result := svc.ApplyAgentEvent(iid, predictionTestResult(t, request.CommandID, "turn-1", "建议"))
 			if findPageEvent(result) != nil {
-				t.Fatal("prediction must not distract from active goal/question")
+				t.Fatal("prediction must not distract from a pending approval or active goal")
 			}
 		})
+	}
+}
+
+func TestPredictionAllowsUnansweredAsyncQuestionAcrossTurns(t *testing.T) {
+	svc, sid, iid := predictionTestSetup(t)
+	events := predictionCompleteTurn(t, svc, sid, iid, asyncQuestionEvent("question"))
+	question := asyncPage(t, events)
+	request := findAgentCommand(events, predictionRequestKind)
+	if request == nil || request.Prediction.SourceTurnID != "turn-1" {
+		t.Fatal("an unanswered async question blocked the prediction for its own turn")
+	}
+	result := svc.ApplyAgentEvent(iid, predictionTestResult(t, request.CommandID, "turn-1", "检查边界"))
+	if page := findPageEvent(result); page == nil || page.PageID != "prediction" {
+		t.Fatal("missing suggestion alongside the question")
+	}
+	svc.ApplySurfaceAction(predictionTestAction(t, predictionAcceptKind, sid, request.CommandID, "user-1", ""))
+	sent := svc.ApplySurfaceAction(predictionTestAction(t, predictionSendKind, sid, request.CommandID, "user-1", "只检查边界"))
+	if cmd := findAgentCommand(sent, agentproto.CommandPromptSend); cmd == nil || len(cmd.Prompt.Inputs) != 1 || cmd.Prompt.Inputs[0].Text != "只检查边界" {
+		t.Fatal("the prediction must send only the edited message")
+	}
+
+	svc.BindPendingRemoteCommand(sid, "next-command")
+	initiator := agentproto.Initiator{Kind: agentproto.InitiatorRemoteSurface, SurfaceSessionID: sid}
+	svc.ApplyAgentEvent(iid, agentproto.Event{Kind: agentproto.EventTurnStarted, ThreadID: "thread-1", TurnID: "turn-2", Initiator: initiator})
+	next := svc.ApplyAgentEvent(iid, agentproto.Event{Kind: agentproto.EventTurnCompleted, ThreadID: "thread-1", TurnID: "turn-2", Status: "completed", Initiator: initiator})
+	second := findAgentCommand(next, predictionRequestKind)
+	if second == nil || second.Prediction.SourceTurnID != "turn-2" {
+		t.Fatal("the old question blocked a later prediction")
+	}
+	svc.ApplyAgentEvent(iid, predictionTestResult(t, second.CommandID, "turn-2", "继续"))
+	accept := predictionTestAction(t, predictionAcceptKind, sid, second.CommandID, "user-1", "")
+	if findPageEvent(svc.ApplySurfaceAction(accept)) == nil {
+		t.Fatal("the second prediction must be editable")
+	}
+	answer := svc.ApplySurfaceAction(asyncAnswerAction(question, 1))
+	if cmd := findAgentCommand(answer, agentproto.CommandPromptSend); cmd == nil || cmd.Target.ThreadID != "thread-1" || !asyncPage(t, answer).Sealed {
+		t.Fatal("sending a prediction must leave the original question answerable")
+	}
+	stale := svc.ApplySurfaceAction(predictionTestAction(t, predictionSendKind, sid, second.CommandID, "user-1", "继续"))
+	if !eventsContainNotice(stale, "prediction_expired", "") || findAgentCommand(stale, agentproto.CommandPromptSend) != nil {
+		t.Fatal("answering the question must expire the open prediction draft")
 	}
 }

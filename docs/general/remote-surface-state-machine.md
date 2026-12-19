@@ -2,7 +2,7 @@
 
 > Type: `general`
 > Updated: `2026-12-19`
-> Summary: 飞书长连接握手返回 514 时，只有明确超过连接数上限才停止重连。
+> Summary: 未回答的异步问题不再阻止下一句建议，待处理的同步请求仍会阻止建议。
 > 1. visible 但 contract mismatch 的 workspace/session 仍然可见，不会再被 `/list`、`/use`、workspace recency、target picker 直接吞掉；
 > 2. 这些 mismatch 候选不会再假装“可直接接管”；
 > 3. detached `/use`、headless exact-thread restore、workspace attach、startup resume、`/mode` backend switch、`/claudeprofile`、`/codexprofile`、`/opencodeprofile` 现在都会统一先判定 `attach visible compatible / reuse managed compatible / restart managed incompatible / fresh-start matching headless / reject`，而不是各自维护平行 continuation；
@@ -1312,7 +1312,9 @@ review mode 第一版当前不是新的 route state，而是挂在 surface 上�
 
 当前实现以每个 surface 一条内存记录保存 Predictions，daemon 重启不恢复。记录绑定用户、surface、原实例、thread、源 turn 和采样 command ID；重复完成事件不会为同一源轮次再次生成建议。状态依次为采样中、可采用、编辑草稿，失效后不再接受旧结果或动作。
 
-`live` 入口限 headless Codex 中来自用户普通输入、成功完成且无错误的根会话轮次。wrapper 必须显式声明 `threadPrediction`，实例在线且无活动 turn；surface 必须仍选中原实例和 thread，无待启动实例、活动或排队输入、待答请求及未提交的异步问题，thread 不能是 fork、review 或其他辅助线程，也不能有 active Goal。不能只凭 wrapper 能力声明推断 CLI 已支持 `thread/sample`；不支持时按 [协议合同 5.4.3.2](./relay-protocol-spec.md#5432-predictions-旁路采样合同) 在本连接内停采并提示一次。
+`live` 入口限 headless Codex 中来自用户普通输入、成功完成且无错误的根会话轮次。wrapper 必须显式声明 `threadPrediction`，实例在线且无活动 turn。surface 必须仍选中原实例和 thread，无待启动实例、活动或排队输入、待处理的同步请求。thread 不能是 fork、review 或其他辅助线程，也不能有 active Goal。不能只凭 wrapper 能力声明推断 CLI 已支持 `thread/sample`，不支持时按 [协议合同 5.4.3.2](./relay-protocol-spec.md#5432-predictions-旁路采样合同) 在本连接内停采并提示一次。
+
+异步问题卡独立保留。未回答的问题不阻止提问当轮、后续轮次的 `live` 建议或选回原会话时的 `catch_up` 建议。发送建议不会代答或关闭问题卡。通过问题卡作答时，已有建议和未提交的建议草稿按新输入规则失效。
 
 `catch_up` 只由显式选择已有会话产生内存意图，并要求额外声明 `threadPredictionCatchUp`。直接选择、选择卡确认与确认接管均绑定本次确认的非空操作者，不借用 surface 上次用户；结果返回时还要核对当前用户。选择需要启动托管实例时，意图绑定该次启动的 instance/thread/期限，成功恢复实际选择后才准备；自动重连、恢复、原生焦点变化、`/status` 和新会话入口不自行创建意图。新用户动作清除未完成意图。准备与结果还要求没有 staged 附件和待发送正文，不占用现有输入或执行队列。
 

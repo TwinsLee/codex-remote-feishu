@@ -55,13 +55,6 @@ func (s *Service) predictionTargetCurrent(p *predictionRecord) bool {
 	if goal := thread.ThreadGoal; goal != nil && !goal.Cleared && goal.Status == "active" {
 		return false
 	}
-	if ui := s.surfaceUIRuntimeState(surface); ui != nil {
-		for _, question := range ui.AsyncUserInputs {
-			if question != nil && question.ThreadID == p.ThreadID && !question.Submitted {
-				return false
-			}
-		}
-	}
 	return true
 }
 

@@ -127,8 +127,21 @@ func TestPredictionCatchUpDoesNotRepeatSameSourceAcrossSelections(t *testing.T) 
 	}
 }
 
+func TestPredictionCatchUpAllowsUnansweredAsyncQuestion(t *testing.T) {
+	svc, sid, iid := catchUpTestSetup(t)
+	question := asyncPage(t, predictionCompleteTurn(t, svc, sid, iid, asyncQuestionEvent("question")))
+	request := requireCatchUpRequest(t, catchUpPick(svc, sid, "thread-1"))
+	result := svc.ApplyAgentEvent(iid, predictionTestResult(t, request.CommandID, "turn-1", "继续检查"))
+	if page := findPageEvent(result); page == nil || page.PageID != "prediction" {
+		t.Fatal("unanswered async question blocked the catch-up result")
+	}
+	if !asyncPage(t, svc.ApplySurfaceAction(asyncAnswerAction(question, 0))).Sealed {
+		t.Fatal("catch-up must leave the question answerable")
+	}
+}
+
 func TestPredictionCatchUpRequiresNewCapabilityAndCleanInput(t *testing.T) {
-	for _, blocker := range []string{"old-wrapper", "image", "file", "goal", "question", "active", "queued", "pending-text"} {
+	for _, blocker := range []string{"old-wrapper", "image", "file", "goal", "active", "queued", "pending-text"} {
 		t.Run(blocker, func(t *testing.T) {
 			svc, sid, iid := catchUpTestSetup(t)
 			inst, surface := svc.root.Instances[iid], svc.root.Surfaces[sid]
@@ -141,8 +154,6 @@ func TestPredictionCatchUpRequiresNewCapabilityAndCleanInput(t *testing.T) {
 				surface.StagedFiles = map[string]*state.StagedFileRecord{"file": {State: state.FileStaged}}
 			case "goal":
 				inst.Threads["thread-1"].ThreadGoal = &agentproto.ThreadGoalUpdate{Status: "active"}
-			case "question":
-				svc.ensureSurfaceUIRuntime(surface).AsyncUserInputs = map[string]*asyncUserInputRecord{"q": {ThreadID: "thread-1"}}
 			case "active":
 				inst.ActiveTurnID = "active-turn"
 			case "queued":

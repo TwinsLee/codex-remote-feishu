@@ -339,14 +339,6 @@ func (s *Service) handleText(surface *state.SurfaceConsoleRecord, action control
 	return append(events, s.enqueueQueueItem(surface, action.MessageID, action.Text, stagedMessageIDs, inputs, threadID, cwd, routeMode, surface.PromptOverride, false)...)
 }
 
-func (s *Service) stagedPromptInputs(surface *state.SurfaceConsoleRecord, actorUserID string) ([]agentproto.Input, []string) {
-	inputs, stagedMessageIDs, filePrompt := s.consumeStagedInputs(surface, actorUserID)
-	if filePrompt != "" {
-		inputs = append(inputs, agentproto.Input{Type: agentproto.InputText, Text: filePrompt})
-	}
-	return inputs, stagedMessageIDs
-}
-
 func (s *Service) stageImage(surface *state.SurfaceConsoleRecord, action control.Action) []eventcontract.Event {
 	if blocked := s.blockNonTextReviewSessionInput(surface); blocked != nil {
 		return blocked

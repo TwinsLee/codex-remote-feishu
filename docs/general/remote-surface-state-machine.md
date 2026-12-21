@@ -1,8 +1,8 @@
 # Remote Surface 核心状态机
 
 > Type: `general`
-> Updated: `2026-12-19`
-> Summary: 未回答的异步问题不再阻止下一句建议，待处理的同步请求仍会阻止建议。
+> Updated: `2026-12-21`
+> Summary: 飞书正文和同条文件一起提交，单独发文件仍暂存。直接回复正在执行的任务时保留这次新附的文件。
 > 1. visible 但 contract mismatch 的 workspace/session 仍然可见，不会再被 `/list`、`/use`、workspace recency、target picker 直接吞掉；
 > 2. 这些 mismatch 候选不会再假装“可直接接管”；
 > 3. detached `/use`、headless exact-thread restore、workspace attach、startup resume、`/mode` backend switch、`/claudeprofile`、`/codexprofile`、`/opencodeprofile` 现在都会统一先判定 `attach visible compatible / reuse managed compatible / restart managed incompatible / fresh-start matching headless / reject`，而不是各自维护平行 continuation；
@@ -538,7 +538,7 @@ review mode 第一版当前不是新的 route state，而是挂在 surface 上�
 
 1. 当前还存在一个**可叠加**的 steering overlay：
    1. 某个 queued item 被点赞升级后，会离开 `QueuedQueueItemIDs`
-   2. 或者用户 reply 当前 processing 的 source message，且 reply 内容属于当前 v1 支持的文本 / 本地图片输入时，会创建一个临时 steering item；独立文件 reply 当前不会走 steering，而是保留为 staged file
+   2. 回复当前正在处理的原消息时，正文、随正文附带的文件引用和本地图片可作为临时追加项。独立文件仍暂存，等待下一条普通文字。
    3. 该 item 进入 `QueueItemStatus=steering`
    4. 相关命令记录在 `pendingSteers`
    5. OpenCode backend 当前不进入这层 overlay：`/steerall` hidden + reject，queued 点赞或 reply auto-steer 命中时返回 `opencode_steer_not_supported`，不创建 steering item、不发送 `turn.steer`
@@ -633,7 +633,7 @@ review mode 第一版当前不是新的 route state，而是挂在 surface 上�
 | 代号 | 条件 | 含义 |
 | --- | --- | --- |
 | `D0 NoDraft` | 无 staged image / staged file，无 queued draft | 没有待绑定输入 |
-| `D1 StagedAttachments` | `StagedImages` 中存在 `ImageStaged`，或 `StagedFiles` 中存在 `FileStaged` | 附件已到达，但尚未冻结到 queue item；图片直接作为 image input 带入，文件则会在真正 dispatch 时生成本地路径引用块 |
+| `D1 StagedAttachments` | `StagedImages` 中存在 `ImageStaged`，或 `StagedFiles` 中存在 `FileStaged` | 附件已到达，尚未绑定到任务。同一发送者的普通文字入队时带上图片和文件的本地路径引用。 |
 | `D2 QueuedDrafts` | `QueuedQueueItemIDs` 非空 | 已冻结 route/cwd/override，等待派发 |
 | `D3 NewThreadFirstInput` | `RouteMode=new_thread_ready` 且已存在 queued/dispatching/running 的首条消息 | 新 thread 尚未落地，但本轮创建已占用 |
 
@@ -642,6 +642,12 @@ review mode 第一版当前不是新的 route state，而是挂在 surface 上�
 1. `D2` 已冻结路由。
 2. `D1` 还没有冻结路由，所以 route change 时必须显式处理。
 3. `D3` 不是独立 route state，而是 `R5` 上的附加约束。
+
+飞书带文件的消息按以下方式进入队列。
+
+- 单独的 `file` 和没有正文、只带一个文件的 `post` 复用文件暂存流程，等待同一发送者的下一条普通文字。
+- 有正文的 `post` 按当前消息 ID 和顶层 `files` 中的各个 `file_key` 下载文件。正文、图片和文件随同一条消息提交，普通入队时也带上此前暂存的附件。同一条消息的多个文件分别存放，避免同名文件互相覆盖。
+- 文件夹、无法完整接收的附件，以及没有正文却在一条 `post` 中混发多个文件或图片与文件时，提示用户且不提交这条消息。此前暂存的附件仍保留。
 
 ### 3.6 autowhip overlay
 
@@ -1020,7 +1026,7 @@ review mode 第一版当前不是新的 route state，而是挂在 surface 上�
 2. reply 自动 steering 入口：
    1. 只有 reply 目标命中**当前 surface 正在 processing 的 source message**时才会触发。
    2. 必须命中当前 surface 自己的 active running turn；仅 instance 有 active turn 但 surface 不拥有该 running item 时不会触发。
-   3. 当前只支持文本 / 本地图片内容；被 reply 的原消息不会再作为 quoted input 重新 steer 进去。
+   3. 只追加这次回复的正文、图片和随正文新附的文件引用。被回复的原消息及其文件不重复追加。单独发文件仍暂存。
    4. OpenCode backend 命中这些条件时只返回不支持提示，不创建 fallback steering item。
 3. 无论哪种入口：
    1. 目标 item / reply fallback item 都必须和当前 active running turn 属于同一 `FrozenThreadID`。

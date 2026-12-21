@@ -1,8 +1,10 @@
 # Documentation Index
 
 > Type: `general`
-> Updated: `2026-12-06`
-> Summary: 区分现行发布流程、功能说明与历史交接记录。
+> Updated: `2026-12-21`
+> Summary: 索引通用使用和开发文档，移除特定机器的历史交接入口。
+
+首次使用请看[快速开始](../QUICKSTART.md)。日常操作见[使用说明书](./general/user-guide.md)，从源码构建见[开发说明](../DEVELOPER.md#常用命令)，发布流程见[发布说明](./general/release-roadmap-workflow.md)。
 
 ## 1. 适用范围
 
@@ -159,8 +161,7 @@
 
 ### 6.2 `implemented`
 
-- [session-handoff.md](./implemented/session-handoff.md) — 2026-12-02 至 12-04 两机部署、分支布局与验收历史。
-- [prediction-catch-up.md](./implemented/prediction-catch-up.md) — 旧会话建议的补取逻辑、测试范围和部署历史入口。
+- [prediction-catch-up.md](./implemented/prediction-catch-up.md) — 选回旧会话时如何补取下一句建议。
 - [queue-steer-diagnostics.md](./implemented/queue-steer-diagnostics.md)
 - [cron-bitable-scheduler-design.md](./implemented/cron-bitable-scheduler-design.md)
 - [feishu-md-preview-design.md](./implemented/feishu-md-preview-design.md)

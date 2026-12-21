@@ -1,8 +1,8 @@
 # Feishu Text Pipeline Governance
 
 > Type: `draft`
-> Updated: `2026-04-22`
-> Summary: 从整个 Feishu 文本链路出发，梳理文本的生产点、格式化点、承接点与当前多重 markdown 解释问题，并提出统一的治理边界与分阶段收敛方案。
+> Updated: `2026-12-21`
+> Summary: 更新飞书文本处理方案中行内标签解析的源码位置。
 
 ## 1. 文档目的
 
@@ -135,7 +135,7 @@ final reply 额外多了一层：
 
 典型 helper：
 
-- [internal/adapter/feishu/projector_inline_tags.go](../../internal/adapter/feishu/projector_inline_tags.go)
+- [internal/adapter/feishu/texttags/texttags.go](../../internal/adapter/feishu/texttags/texttags.go)
 
 它本质上不是纯 markdown，而是“Feishu markdown 方言”。
 

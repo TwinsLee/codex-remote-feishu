@@ -1,8 +1,8 @@
 # Web 安装与管理界面前置改造设计（已废弃）
 
 > Type: `obsoleted`
-> Updated: `2026-07-17`
-> Summary: 这份“Web 安装与管理界面前置改造”草稿形成于早期方案阶段，文中大量前提已经失效；同步已归档 WebSetup/Admin 文档链接，并标记通用 admin config 写入骨架已废弃。
+> Updated: `2026-12-21`
+> Summary: 更新预览实现链接，保留已废弃的早期 Web 安装与管理方案供查阅。
 > Superseded By: `docs/general/install-deploy-design.md`, `docs/obsoleted/web-setup-wizard-redesign.md`, `docs/implemented/web-admin-ui-redesign.md`
 
 ## 1. 文档定位
@@ -355,7 +355,7 @@ type SurfaceRef struct {
 - [internal/core/state/types.go](../../internal/core/state/types.go)
 - [internal/adapter/feishu/gateway.go](../../internal/adapter/feishu/gateway.go)
 - [internal/adapter/feishu/projector.go](../../internal/adapter/feishu/projector.go)
-- [internal/adapter/feishu/markdown_preview.go](../../internal/adapter/feishu/markdown_preview.go)
+- [internal/adapter/feishu/preview/markdown_preview.go](../../internal/adapter/feishu/preview/markdown_preview.go)
 - [internal/app/daemon/app.go](../../internal/app/daemon/app.go)
 - [internal/core/orchestrator/service.go](../../internal/core/orchestrator/service.go)
 
@@ -573,7 +573,7 @@ type GatewayController interface {
 
 #### 5.5.7 需要改动的文件
 
-- [internal/adapter/feishu/markdown_preview.go](../../internal/adapter/feishu/markdown_preview.go)
+- [internal/adapter/feishu/preview/markdown_preview.go](../../internal/adapter/feishu/preview/markdown_preview.go)
 - [internal/app/daemon/entry.go](../../internal/app/daemon/entry.go)
 - [internal/app/daemon/app.go](../../internal/app/daemon/app.go)
 
@@ -957,7 +957,7 @@ scopes JSON 以当前已确认样例为基线：
 - [internal/app/daemon/entry.go](../../internal/app/daemon/entry.go)
 - [internal/app/daemon/app.go](../../internal/app/daemon/app.go)
 - [internal/adapter/feishu/gateway.go](../../internal/adapter/feishu/gateway.go)
-- [internal/adapter/feishu/markdown_preview.go](../../internal/adapter/feishu/markdown_preview.go)
+- [internal/adapter/feishu/preview/markdown_preview.go](../../internal/adapter/feishu/preview/markdown_preview.go)
 - [internal/app/install/service.go](../../internal/app/install/service.go)
 - [internal/runtime/paths.go](../../internal/runtime/paths.go)
 - Feishu Drive List

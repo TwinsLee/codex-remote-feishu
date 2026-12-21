@@ -648,7 +648,7 @@ MCP request 卡片当前新增的可视语义：
 - `/upgrade latest` 当前不走 callback 同步 replace；但只要进入 daemon owner-card 流，同一张升级卡会继续通过 `message.patch` 在 `checking -> confirm -> running/cancelling -> restarting(sealed)` 之间推进，不再依赖“再次发送 `/upgrade latest`”。
 - `/upgrade codex` 当前也属于立即执行命令，不走 callback 同步 replace；若入口来自 stamped `/upgrade` 根页当前卡，daemon 会直接把这张根页卡交给 Codex upgrade owner-card flow。Codex 卡片当前先即时打开，不自动跑最新版本查询；只有点击 `检查更新` 才会异步 lookup latest。检查结果无论是“已是最新”“发现新版本但暂时不能升级”“发现新版本且可升级”，都会回到同一张可再次检查的 owner card；真正进入升级后只在 initiator surface 的同卡上继续 patch `running -> success/failed`，其它 surface 默认保持静默，只有用户主动输入时才收到缓存提示。
 - turn-owned 的投递策略当前已经改成“可见结果按各自车道投递，但共享过程卡会在前台边界前主动切段”：
-  - `当前计划`、request prompt、图片输出、preview supplement、turn-owned notice、普通/最终 assistant 文本，当前都会各自按事件自己的 delivery 规则选择 reply-thread 或顶层 append；shared progress 自身仍维持独立 patchable progress-card family
+  - `当前计划`、request prompt、图片输出、turn-owned notice、普通/最终 assistant 文本，当前都会各自按事件自己的 delivery 规则选择 reply-thread 或顶层 append；shared progress 自身仍维持独立 patchable progress-card family
   - 文本触发 `/history` 的首张 patchable history card 仍保持顶层 append；它属于 owner-card / history 混合路径，也不跟随 turn reply anchor
   - final reply（含 overflow continuation）继续 reply 到 turn anchor；later replay 若命中已记录的 reply anchor，也会优先回到原回复链
   - 非 final 的 assistant 文本（当前只限 `render.BlockAssistantMarkdown` / `render.BlockAssistantCode`）以 IM `post` 的 `md` 段落发送，代码 block 保留语言围栏；明确的 `feishu:<gateway>:user:<user>` 私聊 surface 使用顶层 append，避免每条过程回复重复显示用户消息引用。群聊和未知 surface 继续沿用 turn reply anchor，最终答复仍按原规则引用；已发送消息仍登记到各自 gateway/surface，用户引用过程消息时保留正确归属。可见性仍由 surface verbosity 过滤决定，quiet 下不强行变可见；request prompt、timeline text 和 shared progress 的投递/更新规则不变。
@@ -959,8 +959,8 @@ daemon 的通用卡片 freshness 之外，orchestrator 还按原用户、surface
   - 锁定 `当前计划` 卡保持顶层 append-only，不继承 turn reply anchor
 - [internal/adapter/feishu/projector_image_output_test.go](../../internal/adapter/feishu/projector_image_output_test.go)
   - 锁定图片输出保持顶层发送，不 reply 到 turn 源消息
-- [internal/adapter/feishu/projector_preview_supplement_test.go](../../internal/adapter/feishu/projector_preview_supplement_test.go)
-  - 锁定 final preview supplement 保持顶层 append-only，不借用 final reply 的 reply anchor
+- [internal/core/orchestrator/service_file_supplement_test.go](../../internal/core/orchestrator/service_file_supplement_test.go)
+  - 验证“用户补充”保留正文和普通附件名，隐藏为模型生成的文件说明与保存路径。
 - [internal/adapter/feishu/projector_target_picker_test.go](../../internal/adapter/feishu/projector_target_picker_test.go)
   - 锁定 `FeishuTargetPickerView` 的页头 `StageLabel` / `Question`、target page 双下拉的 byte-budget pagination / footer 保留、Git 表单 payload、`daemon_lifecycle_id` stamp、confirm 按钮结构，以及带 `MessageID` 时改走 `OperationUpdateCard`、terminal stage 移除交互控件
 - [internal/adapter/feishu/projector_path_picker_test.go](../../internal/adapter/feishu/projector_path_picker_test.go)

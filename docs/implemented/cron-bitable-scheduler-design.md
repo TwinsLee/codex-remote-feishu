@@ -1,8 +1,8 @@
 # Cron 多维表格与 owner-bound 调度设计
 
 > Type: `implemented`
-> Updated: `2026-04-21`
-> Summary: 把 `#23`、`#224`、`#239`、`#243` 与 `#252` 的最终实现结论收敛为当前 `/cron` source of truth，补齐 owner-bound 配置表、工作区/ Git 双来源任务、Cron 命令入口拆分、历史 `gateway_id` 到正式 owner 的静默硬迁移、repair 接管语义，以及 scheduler 的 hidden run 物化策略。
+> Updated: `2026-12-21`
+> Summary: 更新定时任务的状态、归属、来源、重载和界面实现链接。
 
 ## 1. 文档定位
 
@@ -287,11 +287,11 @@ Git Cron run 的真实工作目录属于 daemon 内部状态，而不是用户�
 关键实现：
 
 - owner 绑定、legacy 迁移与本地状态：
-  - [app_cron_state.go](../../internal/app/daemon/app_cron_state.go)
-  - [app_cron_owner.go](../../internal/app/daemon/app_cron_owner.go)
+  - [cronruntime/model.go](../../internal/app/cronruntime/model.go)
+  - [cronruntime/owner.go](../../internal/app/cronruntime/owner.go)
 - 任务来源模型、Git source 解析与运行物化：
-  - [app_cron_source.go](../../internal/app/daemon/app_cron_source.go)
-  - [app_cron_reload_result.go](../../internal/app/daemon/app_cron_reload_result.go)
+  - [cronruntime/source.go](../../internal/app/cronruntime/source.go)
+  - [cronruntime/reload_result.go](../../internal/app/cronruntime/reload_result.go)
   - [app_cron_launch.go](../../internal/app/daemon/app_cron_launch.go)
   - [source.go](../../internal/app/cronrepo/source.go)
   - [manager.go](../../internal/app/cronrepo/manager.go)
@@ -299,7 +299,7 @@ Git Cron run 的真实工作目录属于 daemon 内部状态，而不是用户�
   - [app_cron_bitable.go](../../internal/app/daemon/app_cron_bitable.go)
   - [app_cron_repair.go](../../internal/app/daemon/app_cron_repair.go)
   - [app_cron_commands.go](../../internal/app/daemon/app_cron_commands.go)
-  - [app_cron_ui.go](../../internal/app/daemon/app_cron_ui.go)
+  - [cronruntime/ui.go](../../internal/app/cronruntime/ui.go)
 - scheduler、hidden run 生命周期与冻结写回：
   - [app_cron_scheduler.go](../../internal/app/daemon/app_cron_scheduler.go)
   - [app_cron_runtime.go](../../internal/app/daemon/app_cron_runtime.go)

@@ -1,8 +1,8 @@
 # 工程可维护性与测试覆盖审查（2026-04）
 
 > Type: `draft`
-> Updated: `2026-07-17`
-> Summary: 基于当前仓库做一次独立审查，记录维护性热点、测试覆盖、已修复问题和后续建议；同步 Web admin 设计文档迁移后的链接。
+> Updated: `2026-12-21`
+> Summary: 将已迁移或移除的文件链接指向审查时的源码快照，行数和结论均为历史记录。
 
 ## 1. 范围与方法
 
@@ -72,7 +72,7 @@
 按当前仓库体量，最值得继续处理的大文件如下：
 
 1. [internal/adapter/codex/translator.go](../../internal/adapter/codex/translator.go) `1673` 行
-2. [internal/adapter/feishu/markdown_preview.go](../../internal/adapter/feishu/markdown_preview.go) `1322` 行
+2. [internal/adapter/feishu/markdown_preview.go](https://github.com/kxn/codex-remote-feishu/blob/03d629e191ec6f39cf090664d617e4fa8b2c42f9/internal/adapter/feishu/markdown_preview.go) `1322` 行
 3. [web/src/routes/SetupRoute.tsx](../../web/src/routes/SetupRoute.tsx) `1066` 行
 4. [internal/app/daemon/app.go](../../internal/app/daemon/app.go) `899` 行
 5. [internal/app/wrapper/app.go](../../internal/app/wrapper/app.go) `860` 行
@@ -187,7 +187,7 @@
 
 相关文件：
 
-- [web/src/routes/admin/AdminPanels.tsx](../../web/src/routes/admin/AdminPanels.tsx)
+- [web/src/routes/admin/AdminPanels.tsx](https://github.com/kxn/codex-remote-feishu/blob/03d629e191ec6f39cf090664d617e4fa8b2c42f9/web/src/routes/admin/AdminPanels.tsx)
 - [docs/implemented/web-admin-ui-redesign.md](../implemented/web-admin-ui-redesign.md)
 
 当前页面虽然功能齐全，但仍保留不少 setup 和工程调试语义。

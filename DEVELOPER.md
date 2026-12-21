@@ -101,7 +101,7 @@ testkit/
 - [飞书产品行为](./docs/general/feishu-product-design.md)
 - [安装与部署](./docs/general/install-deploy-design.md)
 - [测试策略](./docs/general/go-test-strategy.md)
-- [单一二进制设计](./docs/inprogress/unified-binary-design.md)
+- [单一二进制设计](./docs/implemented/unified-binary-design.md)
 
 如果改了这些内容，文档也要同步：
 
@@ -269,6 +269,7 @@ Wrapper 与 daemon 之间使用 canonical 协议（`agentproto`）通信，包�
 | 变量 | 默认值 | 说明 |
 |---|---|---|
 | `CODEX_REMOTE_CONFIG` | XDG 路径 | 覆盖 config.json 路径 |
+| `CODEX_REMOTE_MANAGED_CODEX_BINARY` | 未设置 | 指定托管 Codex 可执行文件的绝对路径。明确设置后预热和启动都会验证该文件，验证失败会报错，不自动换用其他版本。详见[托管实例规则](./docs/general/remote-surface-state-machine.md)。 |
 | `RELAY_SERVER_URL` | `ws://127.0.0.1:9500/ws/agent` | WebSocket relay 地址 |
 | `RELAY_HOST` | `127.0.0.1` | relay 监听 host |
 | `RELAY_PORT` | `9500` | relay 监听端口 |
@@ -522,12 +523,14 @@ bash scripts/check/smoke-install-release.sh
 
 ## GitHub Actions
 
+本 fork 推送到 `master`、`main`、`release/**` 或向这些分支提交 PR 时运行 [CI](./.github/workflows/ci.yml)。推送不会自动发版。需要发布时，按[发布说明](./docs/general/release-roadmap-workflow.md)手动运行 Dev Release 或 Release。
+
 - `CI`
   - 检查公开文档是否泄漏本机路径
   - 检查旧项目名是否回流
   - 检查 `gofmt`
   - 跑 WebSetup release 安装器 smoke test
-  - 构建并运行 `go test ./...`
+  - 在 Linux 和 macOS 上构建并运行 Go 测试
 - `Release`
   - 支持 `production / beta / alpha` track
   - 支持显式指定版本或按 track 自动决定下一个语义化版本

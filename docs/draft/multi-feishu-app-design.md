@@ -1,8 +1,8 @@
 # 多飞书 App 功能设计
 
 > Type: `draft`
-> Updated: `2026-04-06`
-> Summary: 补充 threadID 单机全局唯一与单机单 relayd 约束，并统一多飞书 App 的 attach、/use、强踢与恢复态语义。
+> Updated: `2026-12-21`
+> Summary: 更新多飞书应用的身份解析和文档预览实现链接。
 
 ## 1. 文档定位
 
@@ -68,7 +68,7 @@
 
 对应代码：
 
-- [internal/adapter/feishu/identity.go](../../internal/adapter/feishu/identity.go)
+- [internal/feishuidentity/surface.go](../../internal/feishuidentity/surface.go)
 - [internal/adapter/feishu/gateway.go](../../internal/adapter/feishu/gateway.go)
 
 这意味着不同 app 下，即使 `chatID` 或 `actorUserID` 相同，也会进入不同 surface。
@@ -106,7 +106,7 @@
 
 - [internal/app/daemon/entry.go](../../internal/app/daemon/entry.go)
 - [internal/adapter/feishu/controller.go](../../internal/adapter/feishu/controller.go)
-- [internal/adapter/feishu/markdown_preview.go](../../internal/adapter/feishu/markdown_preview.go)
+- [internal/adapter/feishu/preview/markdown_preview.go](../../internal/adapter/feishu/preview/markdown_preview.go)
 
 当前已经做到：
 

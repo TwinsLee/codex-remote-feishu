@@ -1,8 +1,8 @@
 # Daemon Package Refactor Plan
 
 > Type: `draft`
-> Updated: `2026-04-18`
-> Summary: 为 `internal/app/daemon` 输出拆分方案，明确职责簇、共享状态压力、建议的分阶段抽取顺序，并同步 `#247` 第一轮维护主线的当前落点：phase A / B 已完成 `toolRuntime`、`surfaceResumeRuntime`、`upgradeRuntime` 收口，后续仍需继续处理 headless / admin / ingress 等剩余大簇。
+> Updated: `2026-12-21`
+> Summary: 校正 daemon 恢复状态文件路径，移除已下线的飞书时效提醒。
 
 ## 1. 目标
 
@@ -105,7 +105,7 @@
 - [app_headless.go](../../internal/app/daemon/app_headless.go)
 - [app_headless_pool.go](../../internal/app/daemon/app_headless_pool.go)
 - [app_surface_resume_state.go](../../internal/app/daemon/app_surface_resume_state.go)
-- [surface_resume_state.go](../../internal/app/daemon/surface_resume_state.go)
+- [surfaceresume/state.go](../../internal/app/daemon/surfaceresume/state.go)
 - [workspace_surface_context.go](../../internal/app/daemon/workspace_surface_context.go)
 
 这部分负责：
@@ -124,14 +124,12 @@
 - [app_upgrade.go](../../internal/app/daemon/app_upgrade.go)
 - [app_upgrade_execute.go](../../internal/app/daemon/app_upgrade_execute.go)
 - [external_access.go](../../internal/app/daemon/external_access.go)
-- [app_feishu_attention.go](../../internal/app/daemon/app_feishu_attention.go)
 
 这部分负责：
 
 - 版本检查和升级事务状态
 - `/debug` / `/upgrade` 命令落地
 - external access listener 与临时外链
-- Feishu time sensitive 同步
 
 这里的状态调度也相对独立，适合后续抽为单独 runtime manager。
 
@@ -233,7 +231,7 @@
 切口：
 
 - [app_surface_resume_state.go](../../internal/app/daemon/app_surface_resume_state.go)
-- [surface_resume_state.go](../../internal/app/daemon/surface_resume_state.go)
+- [surfaceresume/state.go](../../internal/app/daemon/surfaceresume/state.go)
 - [workspace_surface_context.go](../../internal/app/daemon/workspace_surface_context.go)
 
 原因：

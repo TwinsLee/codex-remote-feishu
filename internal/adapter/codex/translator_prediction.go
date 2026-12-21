@@ -188,6 +188,8 @@ func (t *Translator) observePredictionResponse(requestID string, message map[str
 	return Result{
 		Suppress: true, Events: []agentproto.Event{event},
 		PredictionOutcome: outcome, PredictionFailedText: failedText,
+		PredictionPlainTextHit: plainTextPredictionCandidate(failedText) &&
+			!t.suppressPredictionByModeration(pending.ThreadID, pending.SourceTurnID),
 	}, true
 }
 

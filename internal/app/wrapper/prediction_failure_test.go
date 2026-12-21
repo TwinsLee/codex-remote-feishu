@@ -192,3 +192,87 @@ func TestPredictionFailureLocalOnly(t *testing.T) {
 		})
 	}
 }
+
+func TestPredictionPlainTextObservation(t *testing.T) {
+	const request = "帮我看看 PRIVATE 的问题，先跟我讨论，别动手。"
+	for _, tc := range []struct {
+		name string
+		text string
+		hit  bool
+	}{
+		{"request", request, true},
+		{"direct question", "为什么这次只显示了两条？", true},
+		{"request in context", "这份草稿发我看看，里面的标题是不是重复了？", true},
+		{"constraint", "好，换个角度分析。先跟我讨论，别动手。", true},
+		{"200 runes", "帮我" + strings.Repeat("查", 198), true},
+		{"201 runes", "帮我" + strings.Repeat("查", 199), false},
+		{"moderated", request, false},
+		{"no request", "继续", false},
+		{"no suggestion", "NONE", false},
+		{"bare null", "null", false},
+		{"assistant", "你把原文发我看看，我来帮你判断。", false},
+		{"assistant question", "需要我帮你继续检查吗？", false},
+		{"request for input", "请你提供完整信息，方便进一步排查。", false},
+		{"incomplete request", "帮我", false},
+		{"explanation", "用户希望我回答为什么没有显示？", false},
+		{"example", "例如，帮我看看这份草稿。", false},
+		{"two candidates", "帮我看一下？或者你先改一下？", false},
+		{"label", "下一步建议：帮我看看。", false},
+		{"markup", "- 帮我看看。", false},
+		{"code", "帮我看看 `foo()` 的结果。", false},
+		{"partial JSON", `{"suggestion":"帮我看看`, false},
+		{"quoted", `"帮我看看"`, false},
+		{"two lines", "帮我看看。\n先跟我讨论。", false},
+		{"invisible line break", "帮我看看。\u2028先跟我讨论。", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			state := t.TempDir()
+			dir := filepath.Join(state, "prediction-failures")
+			if err := os.Mkdir(dir, 0700); err != nil {
+				t.Fatal(err)
+			}
+			cfg := Config{Backend: agentproto.BackendCodex, InstanceID: "instance"}
+			cfg.RuntimePaths.StateDir = state
+			read := capturePredictionLog(t)
+			r, frames, _ := predictionFixtureWithConfig(t, cfg)
+			sample := predictionTimeoutSample(t, r, frames)
+			if tc.name == "moderated" {
+				r.mu.Lock()
+				r.translator.SetPredictionPolicy(json.RawMessage(`{"ubl":["PRIVATE"]}`))
+				r.mu.Unlock()
+				if _, err := r.ObserveServer([]byte(`{"method":"turn/moderationMetadata","params":{"threadId":"thread","turnId":"turn","metadata":{"prompt":{"provider":{"outputs":[{"results":[{"labels":["PRIVATE"]}]}]}}}}}`)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			raw, err := json.Marshal(map[string]any{"id": sample["id"], "result": map[string]any{"sourceTurnId": "turn", "text": tc.text}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := r.ObserveServer(raw)
+			if err != nil || !got.Suppress || len(got.Events) != 1 || got.Events[0].ErrorMessage == "" || got.Events[0].Prediction.Suggestion != "" || len(got.OutboundToChild)+len(got.OutboundToParent) != 0 {
+				t.Fatal("observation changed the failure event")
+			}
+			r.mu.Lock()
+			_, cached := r.predictions.results["thread"]
+			r.mu.Unlock()
+			logs := read()
+			checkPredictionLog(t, logs, "parse_failed", "reason=native")
+			relay, err := json.Marshal(got)
+			if err != nil || cached || bytes.Contains(relay, []byte("PRIVATE")) || strings.Contains(logs+string(relay), "plain_text_hit") {
+				t.Fatal("local observation escaped")
+			}
+			files, err := os.ReadDir(dir)
+			if err != nil || len(files) != 1 {
+				t.Fatal("expected a single private failure record")
+			}
+			body, err := os.ReadFile(filepath.Join(dir, files[0].Name()))
+			var record struct {
+				Text string `json:"text"`
+				Hit  *bool  `json:"plain_text_hit"`
+			}
+			if err != nil || json.Unmarshal(body, &record) != nil || record.Text != tc.text || record.Hit == nil || *record.Hit != tc.hit {
+				t.Fatalf("expected private plain_text_hit=%t and unchanged text", tc.hit)
+			}
+		})
+	}
+}

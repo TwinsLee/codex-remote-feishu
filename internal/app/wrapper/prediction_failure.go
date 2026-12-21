@@ -10,14 +10,15 @@ import (
 // A local diagnostic only. Never pass the native frame, the prompt or any of
 // this text to the logger, relay events, or the prediction cache.
 type predictionFailure struct {
-	Time    time.Time `json:"time"`
-	Thread  string    `json:"thread"`
-	Turn    string    `json:"turn"`
-	Command string    `json:"command"`
-	Text    string    `json:"text"`
+	Time         time.Time `json:"time"`
+	Thread       string    `json:"thread"`
+	Turn         string    `json:"turn"`
+	Command      string    `json:"command"`
+	Text         string    `json:"text"`
+	PlainTextHit bool      `json:"plain_text_hit"`
 }
 
-func newPredictionFailure(event agentproto.Event, text string) *predictionFailure {
+func newPredictionFailure(event agentproto.Event, text string, plainTextHit bool) *predictionFailure {
 	// A stale catch-up returns an empty event. A non-string native field
 	// has no model text to retain.
 	if text == "" || event.Prediction == nil || event.ErrorMessage == "" {
@@ -25,7 +26,7 @@ func newPredictionFailure(event agentproto.Event, text string) *predictionFailur
 	}
 	return &predictionFailure{
 		Time: time.Now().UTC(), Thread: event.ThreadID, Turn: event.Prediction.SourceTurnID,
-		Command: event.CommandID, Text: text,
+		Command: event.CommandID, Text: text, PlainTextHit: plainTextHit,
 	}
 }
 

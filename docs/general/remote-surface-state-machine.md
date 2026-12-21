@@ -2,7 +2,7 @@
 
 > Type: `general`
 > Updated: `2026-12-21`
-> Summary: 在建议结果日志中区分直接解析成功和格式容错成功。
+> Summary: 在本机失败记录中单独标记纯文本候选，保留原解析结果和补取规则。
 > 1. visible 但 contract mismatch 的 workspace/session 仍然可见，不会再被 `/list`、`/use`、workspace recency、target picker 直接吞掉；
 > 2. 这些 mismatch 候选不会再假装“可直接接管”；
 > 3. detached `/use`、headless exact-thread restore、workspace attach、startup resume、`/mode` backend switch、`/claudeprofile`、`/codexprofile`、`/opencodeprofile` 现在都会统一先判定 `attach visible compatible / reuse managed compatible / restart managed incompatible / fresh-start matching headless / reject`，而不是各自维护平行 continuation；
@@ -1350,6 +1350,8 @@ Predictions 使用独立表单与易失编辑内容，不覆盖普通草稿载�
 macOS 和 Linux 默认不保留原文。需要排查时，由运行 wrapper 的用户在服务的状态目录下创建 `prediction-failures` 子目录，权限设为 `0700`。目录不存在、属于其他用户、权限不符或是符号链接时不写入。移走目录即可停止后续记录，已有文件仍由该用户保管。
 
 仅当有效采样返回的 `result.text` 是解析失败的字符串时，wrapper 在该目录写入权限为 `0600` 的 JSON 文件。按时间保留该状态目录下各实例最近 1,000 条。用 `thread`、`turn`、`command` 对照常规日志，读取 `time` 和未经裁剪的 `text`。原文可能包含私密信息，不应附在公开问题或日志包里。记录不发往飞书，不参与补取、恢复、重试或建议展示。
+
+新写入的私有失败记录用 `plain_text_hit` 标记纯文本观察结果，旧记录缺少该字段时不计入统计。仅在单行、不超过 200 个 Unicode 码点的文本中匹配明确的中文请求或提问特征，排除部分助手口吻、举例、代码、多个候选等情况，并沿用来源轮次的内容过滤。`true` 只表示规则命中，仍需人工判断是否适合作为下一句。命中和未命中都保留 `parse_failed`，常规日志和传输事件均不带该标记，不生成建议、不写空结果缓存、不追加模型请求。
 
 ## 5. 主要状态迁移
 

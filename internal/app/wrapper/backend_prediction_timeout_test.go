@@ -11,7 +11,12 @@ import (
 
 func predictionTimeoutFixture(t *testing.T) (*codexBackendRuntime, chan []byte, predictionEventRecorder) {
 	t.Helper()
-	runtime := newBackendRuntime(Config{Backend: agentproto.BackendCodex, InstanceID: "instance"}).(*codexBackendRuntime)
+	return predictionFixtureWithConfig(t, Config{Backend: agentproto.BackendCodex, InstanceID: "instance"})
+}
+
+func predictionFixtureWithConfig(t *testing.T, cfg Config) (*codexBackendRuntime, chan []byte, predictionEventRecorder) {
+	t.Helper()
+	runtime := newBackendRuntime(cfg).(*codexBackendRuntime)
 	runtime.predictions = newTestPredictionRuntime()
 	runtime.predictions.cache["user\x00account"] = predictionConfigCache{
 		config: predictionConfig{Enabled: true, Prompt: "official prompt", LiveSampleRate: 1}, expires: time.Now().Add(time.Minute),

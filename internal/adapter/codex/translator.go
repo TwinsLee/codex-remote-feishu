@@ -144,8 +144,9 @@ type Result struct {
 	OutboundToParent [][]byte
 	Suppress         bool
 
-	// Private sample diagnostic for the local wrapper only, never a relay field.
-	PredictionOutcome string `json:"-"`
+	// Private sample diagnostics for the local wrapper only, never relay fields.
+	PredictionOutcome    string `json:"-"`
+	PredictionFailedText string `json:"-"`
 }
 
 func NewTranslator(instanceID string) *Translator {

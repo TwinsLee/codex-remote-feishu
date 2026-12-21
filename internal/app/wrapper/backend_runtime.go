@@ -104,6 +104,7 @@ func newBackendRuntime(cfg Config) backendRuntime {
 		return &codexBackendRuntime{
 			translator:   codex.NewTranslator(cfg.InstanceID),
 			shellCommand: newShellCommandRuntime(cfg.RuntimePaths.StateDir, cfg.InstanceID),
+			stateDir:     cfg.RuntimePaths.StateDir,
 		}
 	}
 }
@@ -268,6 +269,7 @@ type codexBackendRuntime struct {
 	shellCommand      *shellCommandRuntime
 	predictions       *predictionRuntime
 	predictionAccount predictionAccountState
+	stateDir          string
 	nativeUserAgent   string
 }
 
@@ -305,8 +307,12 @@ func (r *codexBackendRuntime) ObserveClient(line []byte) (runtimeObserveResult, 
 }
 
 func (r *codexBackendRuntime) ObserveServer(line []byte) (runtimeObserveResult, error) {
+	var failure *predictionFailure
 	r.mu.Lock()
-	defer r.mu.Unlock()
+	defer func() {
+		r.mu.Unlock()
+		failure.save(r.stateDir)
+	}()
 	accountEvents, accountResponse := r.observePredictionAccountLocked(line)
 	if accountResponse {
 		return runtimeObserveResult{Events: accountEvents, Suppress: true}, nil
@@ -328,6 +334,9 @@ func (r *codexBackendRuntime) ObserveServer(line []byte) (runtimeObserveResult, 
 			}
 		}
 		if event, publish := r.observePredictionSampleLocked(event); publish {
+			if result.PredictionOutcome == "parse_failed" && event.Kind == agentproto.EventThreadPredictionResult {
+				failure = newPredictionFailure(event, result.PredictionFailedText)
+			}
 			events = append(events, event)
 		}
 	}

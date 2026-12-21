@@ -125,6 +125,7 @@ func TestPredictionSampleStrictJSONAndEmptyText(t *testing.T) {
 		{"null tools or no text", nil, "", false},
 		{"empty suggestion", `{"suggestion":""}`, "", false},
 		{"invalid JSON", "not JSON", "", true},
+		{"private malformed sample", "PRIVATE-FAILED-TEXT", "", true},
 		{"extra key", `{"suggestion":"继续","tool":"shell"}`, "\u7ee7\u7eed", false},
 		{"trailing JSON", `{"suggestion":"继续"} {}`, "", true},
 		{"wrong type", `{"suggestion":1}`, "", true},
@@ -142,6 +143,12 @@ func TestPredictionSampleStrictJSONAndEmptyText(t *testing.T) {
 			observed := predictionResponse(t, tr, request["id"], map[string]any{"sourceTurnId": "source-turn", "text": tc.text}, nil)
 			if !observed.Suppress || len(observed.Events) != 1 {
 				t.Fatalf("owned sample response = %#v", observed)
+			}
+			if tc.wantError && observed.PredictionFailedText != tc.text || !tc.wantError && observed.PredictionFailedText != "" {
+				t.Fatal("local diagnostic must contain only the exact unparseable sample")
+			}
+			if raw, err := json.Marshal(observed); err != nil || strings.Contains(string(raw), "PRIVATE-FAILED-TEXT") || strings.Contains(string(raw), "PredictionFailedText") {
+				t.Fatal("private prediction diagnostics must never be serialized")
 			}
 			event := observed.Events[0]
 			if event.Kind != agentproto.EventThreadPredictionResult || event.Prediction == nil || event.Prediction.Suggestion != tc.want || (event.ErrorMessage != "") != tc.wantError {

@@ -2,7 +2,7 @@
 
 > Type: `general`
 > Updated: `2026-12-21`
-> Summary: 飞书正文和同条文件一起提交，单独发文件仍暂存。直接回复正在执行的任务时保留这次新附的文件。
+> Summary: 补充建议解析失败时的本机诊断方式、访问权限与保留范围。
 > 1. visible 但 contract mismatch 的 workspace/session 仍然可见，不会再被 `/list`、`/use`、workspace recency、target picker 直接吞掉；
 > 2. 这些 mismatch 候选不会再假装“可直接接管”；
 > 3. detached `/use`、headless exact-thread restore、workspace attach、startup resume、`/mode` backend switch、`/claudeprofile`、`/codexprofile`、`/opencodeprofile` 现在都会统一先判定 `attach visible compatible / reuse managed compatible / restart managed incompatible / fresh-start matching headless / reject`，而不是各自维护平行 continuation；
@@ -1342,6 +1342,14 @@ Predictions 使用独立表单与易失编辑内容，不覆盖普通草稿载�
 空提交保留空表单并提示输入；输入校验拒绝时同步在表单上显示原因并保留编辑内容。任务确认开始前的派发失败、wrapper 显式拒绝或对应的原生启动拒绝会后台恢复原卡，允许用户修改后显式重试。任务开始后的执行失败及迟到拒绝不能恢复发送入口。新输入、目标变化、过期及其他命令失败也不能恢复旧草稿。这些行为已通过本地回归。
 
 原生 `RuntimeStatus=active` 即使没有 `TurnStarted` 也会使旧建议永久失效，后来恢复 idle 不能复活；active 快照同样阻止结果展示和采用。如果完成事件先于 idle 更新，本轮保守跳过建议，不新增等待或自动重试状态。生成侧使用桌面官方动态配置和原生 sample 路径，不自行选择模型、改写提示词或调推理强度；配置取不到则无建议。内容侧另从桌面同源官方 bootstrap 获取取消开关与 moderation policy，按原生源轮次 metadata 执行官方过滤；执行门禁不代替内容过滤。桌面建议偏好按当前账号在每次准备时读取。官方开关和 policy 按当前进程与账号缓存，重启后的首次预测重新获取。无法核实偏好或评估官方开关时跳过，官方有效响应缺少可选 policy 时沿用桌面逻辑。
+
+#### 4.19.1 在出错机器上排查建议解析失败
+
+`prediction result` 常规日志只记结果和关联信息。`parse_failed` 表示返回格式不符合要求。模型明确返回 `{"suggestion":null}` 时，结果为 `suggestion_null`，属于正常的无建议。
+
+macOS 和 Linux 默认不保留原文。需要排查时，由运行 wrapper 的用户在服务的状态目录下创建 `prediction-failures` 子目录，权限设为 `0700`。目录不存在、属于其他用户、权限不符或是符号链接时不写入。移走目录即可停止后续记录，已有文件仍由该用户保管。
+
+仅当有效采样返回的 `result.text` 是解析失败的字符串时，wrapper 在该目录写入权限为 `0600` 的 JSON 文件。按时间保留该状态目录下各实例最近 1,000 条。用 `thread`、`turn`、`command` 对照常规日志，读取 `time` 和未经裁剪的 `text`。原文可能包含私密信息，不应附在公开问题或日志包里。记录不发往飞书，不参与补取、恢复、重试或建议展示。
 
 ## 5. 主要状态迁移
 

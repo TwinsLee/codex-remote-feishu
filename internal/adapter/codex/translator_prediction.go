@@ -136,6 +136,7 @@ func (t *Translator) observePredictionResponse(requestID string, message map[str
 		Prediction: &agentproto.PredictionResult{SourceTurnID: pending.SourceTurnID},
 	}
 	outcome := "request_failed"
+	var failedText string
 	if message["error"] != nil {
 		code, _ := lookupMap(message, "error")["code"].(float64)
 		event.ErrorMessage = jsonrpcutil.ExtractErrorMessage(message)
@@ -164,6 +165,7 @@ func (t *Translator) observePredictionResponse(requestID string, message map[str
 			}
 			if err != nil {
 				event.ErrorMessage = err.Error()
+				failedText = text
 			} else {
 				event.Prediction.Suggestion = suggestion
 				if t.suppressPredictionByModeration(pending.ThreadID, pending.SourceTurnID) {
@@ -175,7 +177,10 @@ func (t *Translator) observePredictionResponse(requestID string, message map[str
 			}
 		}
 	}
-	return Result{Suppress: true, Events: []agentproto.Event{event}, PredictionOutcome: outcome}, true
+	return Result{
+		Suppress: true, Events: []agentproto.Event{event},
+		PredictionOutcome: outcome, PredictionFailedText: failedText,
+	}, true
 }
 
 func parsePredictionSuggestion(text string) (string, string, error) {

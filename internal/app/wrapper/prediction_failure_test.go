@@ -70,7 +70,8 @@ func TestPredictionFailureRotationAcrossWriters(t *testing.T) {
 }
 
 func TestPredictionFailureLocalOnly(t *testing.T) {
-	const malformed = "  ```json\n{\"suggestion\":\"PRIVATE 下一句\"}\n```\r\n "
+	const fenced = "  ```json\n{\"suggestion\":\"PRIVATE 下一句\"}\n```\r\n "
+	const malformed = fenced + "请不要采用这个建议。"
 	for _, tc := range []struct {
 		name string
 		text any
@@ -78,6 +79,7 @@ func TestPredictionFailureLocalOnly(t *testing.T) {
 	}{
 		{"multiline", malformed, true},
 		{"literal null", "null", true},
+		{"recovered", "```json\n{\"suggestion\":\"valid\"}\n```", false},
 		{"missing field", `{"PRIVATE":true}`, true},
 		{"unrelated field", malformed, true},
 		{"non-string", map[string]any{"data": "PRIVATE"}, false},

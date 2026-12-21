@@ -119,6 +119,7 @@ func TestPredictionCatchUpFreezesLatestNativeTurnAndReusesResult(t *testing.T) {
 	}{
 		{name: "suggestion", output: `{"suggestion":"native suggestion"}`, suggestion: "native suggestion"},
 		{name: "empty", output: `{"suggestion":null}`},
+		{name: "wrapped", output: "```json\n{\"suggestion\":\"继续\"}\n```", suggestion: "继续"},
 	} {
 		t.Run(item.name, func(t *testing.T) {
 			runtime, frames, events := catchUpPredictionFixture(t, "1", "0")
@@ -416,5 +417,21 @@ func TestPredictionCatchUpEmptyCacheClearsOnPreferenceInvalidation(t *testing.T)
 	predictionReply(t, runtime, read, history)
 	if next := predictionFrame(t, frames); next["method"] != "thread/sample" {
 		t.Fatalf("old cache survived preference invalidation: %#v", next)
+	}
+}
+
+func TestPredictionBareNullDoesNotSuppressCatchUp(t *testing.T) {
+	r, frames, _ := predictionTimeoutFixture(t)
+	sample := predictionTimeoutSample(t, r, frames)
+	raw, _ := json.Marshal(map[string]any{"id": sample["id"], "result": map[string]any{"sourceTurnId": "turn", "text": "null"}})
+	observed, err := r.ObserveServer(raw)
+	if err != nil || len(observed.Events) != 1 || observed.Events[0].ErrorMessage == "" {
+		t.Fatal("bare null must retain its original parse failure")
+	}
+	r.mu.Lock()
+	_, cached := r.predictions.results["thread"]
+	r.mu.Unlock()
+	if cached {
+		t.Fatal("bare null cached as an intentional empty suggestion")
 	}
 }

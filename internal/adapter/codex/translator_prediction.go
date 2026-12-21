@@ -164,8 +164,16 @@ func (t *Translator) observePredictionResponse(requestID string, message map[str
 				outcome = "parse_failed"
 			}
 			if err != nil {
-				event.ErrorMessage = err.Error()
-				failedText = text
+				// Only promote a usable suggestion. A filtered or empty recovery
+				// must not turn a parse failure into a cached empty result.
+				if recovered := wrappedPredictionSuggestion(text); recovered != "" &&
+					!t.suppressPredictionByModeration(pending.ThreadID, pending.SourceTurnID) {
+					outcome = "generated"
+					event.Prediction.Suggestion = recovered
+				} else {
+					event.ErrorMessage = err.Error()
+					failedText = text
+				}
 			} else {
 				event.Prediction.Suggestion = suggestion
 				if t.suppressPredictionByModeration(pending.ThreadID, pending.SourceTurnID) {
@@ -212,4 +220,44 @@ func parsePredictionSuggestion(text string) (string, string, error) {
 		return "", "suggestion_blank", nil
 	}
 	return suggestion, "generated", nil
+}
+
+// Only a leading BOM or one complete Markdown fence may wrap the object.
+// Require exactly one string field, without extracting fragments from prose.
+func wrappedPredictionSuggestion(text string) string {
+	const space = " \t\r\n"
+	body, bom := strings.CutPrefix(strings.Trim(text, space), "\ufeff")
+	body = strings.Trim(body, space)
+	if strings.HasPrefix(body, "```") {
+		header, rest, ok := strings.Cut(body, "\n")
+		header = strings.TrimRight(header, space)
+		if !ok || (header != "```" && !strings.EqualFold(header, "```json")) {
+			return ""
+		}
+		i := strings.LastIndexByte(rest, '\n')
+		if i < 0 || strings.Trim(rest[i+1:], space) != "```" {
+			return ""
+		}
+		body = strings.Trim(rest[:i], space)
+	} else if !bom {
+		return ""
+	}
+
+	// Reading tokens keeps duplicate keys visible, including escaped spellings.
+	dec := json.NewDecoder(strings.NewReader(body))
+	if start, err := dec.Token(); err != nil || start != json.Delim('{') {
+		return ""
+	}
+	if key, err := dec.Token(); err != nil || key != "suggestion" {
+		return ""
+	}
+	var suggestion string
+	// encoding/json replaces malformed UTF-16 escapes with U+FFFD.
+	if dec.Decode(&suggestion) != nil || strings.ContainsRune(suggestion, '\uFFFD') {
+		return ""
+	}
+	if end, err := dec.Token(); err != nil || end != json.Delim('}') || dec.InputOffset() != int64(len(body)) {
+		return ""
+	}
+	return xutil.TrimECMAScriptSpace(suggestion)
 }

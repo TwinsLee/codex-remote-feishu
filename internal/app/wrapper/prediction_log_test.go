@@ -57,6 +57,9 @@ func TestPredictionLogNativeOutcomes(t *testing.T) {
 		failed     bool
 	}{
 		{"null", `{"suggestion":null}`, "suggestion_null", "", false},
+		{"bare null", "null", "parse_failed", "", true},
+		{"fenced", "```json\n{\"suggestion\":\"PRIVATE\"}\n```", "generated", "PRIVATE", false},
+		{"labeled", `建议：{"suggestion":"PRIVATE"}`, "parse_failed", "", true},
 		{"blank", `{"suggestion":"  "}`, "suggestion_blank", "", false},
 		{"absent", nil, "no_text", "", false},
 		{"empty", " ", "no_text", "", false},
@@ -69,6 +72,8 @@ func TestPredictionLogNativeOutcomes(t *testing.T) {
 		{"wrong source", `{"suggestion":"PRIVATE"}`, "source_mismatch", "", true},
 		{"native error", nil, "request_failed", "", true},
 		{"moderated", `{"suggestion":"PRIVATE"}`, "policy_filtered", "", false},
+		{"moderated fence", "```json\n{\"suggestion\":\"PRIVATE\"}\n```", "parse_failed", "", true},
+		{"wrong source fence", "```json\n{\"suggestion\":\"PRIVATE\"}\n```", "source_mismatch", "", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			read := capturePredictionLog(t)
@@ -77,11 +82,11 @@ func TestPredictionLogNativeOutcomes(t *testing.T) {
 			data := map[string]any{"sourceTurnId": "turn", "text": tc.text}
 			reply := map[string]any{"id": sample["id"], "result": data}
 			switch tc.name {
-			case "wrong source":
+			case "wrong source", "wrong source fence":
 				data["sourceTurnId"] = "PRIVATE"
 			case "native error":
 				reply = map[string]any{"id": sample["id"], "error": map[string]any{"code": -32000, "message": "PRIVATE"}}
-			case "moderated":
+			case "moderated", "moderated fence":
 				r.mu.Lock()
 				r.translator.SetPredictionPolicy(json.RawMessage(`{"ubl":["PRIVATE"]}`))
 				r.mu.Unlock()

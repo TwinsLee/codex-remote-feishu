@@ -1,8 +1,8 @@
 # Relay Protocol Spec
 
 > Type: `general`
-> Updated: `2026-12-11`
-> Summary: 记录模型满载重试通知，以及读取桌面建议设置失败后的复查和失效规则。
+> Updated: `2026-12-21`
+> Summary: 说明建议解析失败时只恢复带字节顺序标记或完整代码块的单条非空建议。
 
 ## 1. 文档定位
 
@@ -673,7 +673,11 @@ wrapper 使用当前 native 的 `getAuthStatus`、`account/read` 与 `configRequ
 
 在请求官方预测配置前读取当前桌面开关。用与 native 用户和账号匹配的桌面 owner atom，其次读取 native config/read 的 desktop.composer-predictions-enabled，再使用可验证的迁移前旧值。成功核实偏好且未设置时沿用桌面默认开启。开关为 false 或桌面偏好无法核实时，跳过建议。采样派发和发布结果前重新核对已保存的桌面偏好。有采样或卡片留存时，每秒检查一次桌面已保存的偏好。确认关闭或账号归属不符时立即失效。首次读取失败或读不到原有账号设置项时，保留已发布建议，下一轮复查恢复后重置计数，连续两次失败才发出失效事件。读取和失效原因记录在 wrapper 日志。原生 config/read 是准备时的回退值，桌面内修改的已保存偏好可以覆盖。没有生成或发布候选项时停止观察。
 
-translator 把准备后的 request 译为 `thread/sample`，prompt 优先原样使用非空白的官方 `prompt_with_schema`。该字段缺失或为空白时，和桌面一样在官方 `prompt` 后追加 nullable suggestion JSON schema 后缀；携带 `threadId`、`expectedTurnId`、effort、`threadSource=turnTrigger=composer_predictions`、`disableMcp=true` 与原生 source/turn/trigger metadata。解析与桌面相同：suggestion 可为 string/null，字符串 trim，额外 JSON 属性忽略，不另加中文或 200 字限制。取消译为 `thread/sample/cancel {requestId: 原采样 RPC id}`。活跃采样 RPC 与原 command 的关联只由 translator 的 pending map 持有。采样与取消 RPC 使用该 translator 独有的 ID 前缀，取消后立即释放采样关联；使用该前缀的迟到结果与取消响应仍被丢弃，其他原生请求/响应继续透传。这条路径不创建或切换会话，不发送普通 turn，也不改 translator 的 `currentThreadID` 或普通 turn 模板。
+translator 把准备后的 request 译为 `thread/sample`，prompt 优先原样使用非空白的官方 `prompt_with_schema`。该字段缺失或为空白时，和桌面一样在官方 `prompt` 后追加 nullable suggestion JSON schema 后缀；携带 `threadId`、`expectedTurnId`、effort、`threadSource=turnTrigger=composer_predictions`、`disableMcp=true` 与原生 source/turn/trigger metadata。取消译为 `thread/sample/cancel {requestId: 原采样 RPC id}`。活跃采样 RPC 与原 command 的关联只由 translator 的 pending map 持有。采样与取消 RPC 使用该 translator 独有的 ID 前缀，取消后立即释放采样关联；使用该前缀的迟到结果与取消响应仍被丢弃，其他原生请求/响应继续透传。这条路径不创建或切换会话，不发送普通 turn，也不改 translator 的 `currentThreadID` 或普通 turn 模板。
+
+建议先按桌面规则解析。只读顶层 `suggestion`，值可为字符串或 `null`。字符串去掉首尾空白，额外属性忽略，不限语言和长度。正常返回的内容和空建议都沿用原处理。
+
+只有原解析失败时，才尝试移除开头的字节顺序标记（BOM）或包住全部内容的单层三反引号代码块（无语言或 JSON）。内部必须是一个完整对象，且只有一个 `suggestion` 字段，其值须为去掉首尾空白后仍非空的字符串。恢复出的建议沿用原有的来源、账号、偏好和内容检查。裸 `null`、附加说明、多个字段或对象、截断、内容检查未通过等均保留原解析失败结果，不生成新的空结果缓存，不追加模型请求。
 
 采样要求 native source 已加载、是持久化根线程，且 `expectedTurnId` 仍为最新已结束轮次；不通过普通 fork/turn 或工具调用作兼容降级。`disableMcp` 不是“关闭所有工具”的承诺；无文本、工具尝试或无有效 suggestion 时不展示建议。wrapper 对齐桌面 `sampleThread`：原生请求发出后等待 30 秒，超时按原 RPC id 尽力取消并回传一次空 `thread.prediction.result`；orchestrator 不再从正文结束时间追加总期限，取消后的迟到结果仍被丢弃。准备阶段各次原生 RPC 分别沿用桌面默认的 30 秒响应上限，配置 HTTP 请求由当前取消上下文约束，不另加总期限；`interruptOnCancel` 仅在官方 `codex-app-cumberbatch-interrupt-on-cancel` 为 true 且 native CLI >= `0.167.0-alpha.1` 时开启。原生版本取自初始化响应的 `userAgent`，精确识别 `Codex Desktop/` 与 `Codex Remote Headless/`；未知客户端名称或缺失版本时不启用该参数。macOS wrapper 从已安装桌面读取版本、安装标识、语言等上下文，以当前 native 账号向桌面同源 `/wham/statsig/bootstrap` 获取开关与 `codex-app-cumberbatch-mod-policy`，校验返回的 user/account。开关与 policy 只按 principal 留在当前进程内存；进程重启后的首次预测重新获取，暂不添加运行期轮询；提示词的桌面 5 分钟缓存仍保留。官方 bootstrap 查询或校验失败时跳过建议。有效 bootstrap 缺少可选 moderation policy 时沿用桌面的默认行为。
 

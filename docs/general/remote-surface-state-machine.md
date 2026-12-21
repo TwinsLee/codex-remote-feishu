@@ -2,7 +2,7 @@
 
 > Type: `general`
 > Updated: `2026-12-21`
-> Summary: 区分格式恢复成功、原解析失败和模型明确不给建议三种结果。
+> Summary: 在建议结果日志中区分直接解析成功和格式容错成功。
 > 1. visible 但 contract mismatch 的 workspace/session 仍然可见，不会再被 `/list`、`/use`、workspace recency、target picker 直接吞掉；
 > 2. 这些 mismatch 候选不会再假装“可直接接管”；
 > 3. detached `/use`、headless exact-thread restore、workspace attach、startup resume、`/mode` backend switch、`/claudeprofile`、`/codexprofile`、`/opencodeprofile` 现在都会统一先判定 `attach visible compatible / reuse managed compatible / restart managed incompatible / fresh-start matching headless / reject`，而不是各自维护平行 continuation；
@@ -1345,7 +1345,7 @@ Predictions 使用独立表单与易失编辑内容，不覆盖普通草稿载�
 
 #### 4.19.1 在出错机器上排查建议解析失败
 
-`prediction result` 常规日志只记结果和关联信息。按[建议解析规则](./relay-protocol-spec.md#5432-predictions-旁路采样合同)恢复出的非空建议沿用 `generated`。裸 `null` 和带解释的文字仍记为 `parse_failed`，不会占用空结果缓存。模型明确返回 `{"suggestion":null}` 时仍记为 `suggestion_null`，属于正常的无建议。
+`prediction result` 常规日志只记结果和关联信息。直接解析得到非空建议记为 `generated`，按[建议解析规则](./relay-protocol-spec.md#5432-predictions-旁路采样合同)容错恢复出非空建议记为 `recovered`。两者都只说明生成成功，飞书送达需另查。裸 `null` 和带解释的文字仍记为 `parse_failed`，不会占用空结果缓存。模型明确返回 `{"suggestion":null}` 时仍记为 `suggestion_null`，属于正常的无建议。
 
 macOS 和 Linux 默认不保留原文。需要排查时，由运行 wrapper 的用户在服务的状态目录下创建 `prediction-failures` 子目录，权限设为 `0700`。目录不存在、属于其他用户、权限不符或是符号链接时不写入。移走目录即可停止后续记录，已有文件仍由该用户保管。
 

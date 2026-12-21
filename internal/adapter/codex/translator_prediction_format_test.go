@@ -20,7 +20,7 @@ func TestPredictionUnambiguousFormats(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := predictionTextResult(t, tc.text)
-			if got.PredictionOutcome != "generated" || got.PredictionFailedText != "" || len(got.Events) != 1 ||
+			if got.PredictionOutcome != "recovered" || got.PredictionFailedText != "" || len(got.Events) != 1 ||
 				got.Events[0].ErrorMessage != "" || got.Events[0].Prediction.Suggestion != tc.want {
 				t.Fatalf("unexpected recovery: %+v", got)
 			}

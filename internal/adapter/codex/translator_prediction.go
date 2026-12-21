@@ -168,7 +168,7 @@ func (t *Translator) observePredictionResponse(requestID string, message map[str
 				// must not turn a parse failure into a cached empty result.
 				if recovered := wrappedPredictionSuggestion(text); recovered != "" &&
 					!t.suppressPredictionByModeration(pending.ThreadID, pending.SourceTurnID) {
-					outcome = "generated"
+					outcome = "recovered"
 					event.Prediction.Suggestion = recovered
 				} else {
 					event.ErrorMessage = err.Error()

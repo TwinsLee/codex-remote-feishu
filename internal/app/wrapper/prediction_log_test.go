@@ -58,7 +58,8 @@ func TestPredictionLogNativeOutcomes(t *testing.T) {
 	}{
 		{"null", `{"suggestion":null}`, "suggestion_null", "", false},
 		{"bare null", "null", "parse_failed", "", true},
-		{"fenced", "```json\n{\"suggestion\":\"PRIVATE\"}\n```", "generated", "PRIVATE", false},
+		{"fenced", "```json\n{\"suggestion\":\"PRIVATE\"}\n```", "recovered", "PRIVATE", false},
+		{"BOM", "\ufeff" + `{"suggestion":"PRIVATE"}`, "recovered", "PRIVATE", false},
 		{"labeled", `建议：{"suggestion":"PRIVATE"}`, "parse_failed", "", true},
 		{"blank", `{"suggestion":"  "}`, "suggestion_blank", "", false},
 		{"absent", nil, "no_text", "", false},

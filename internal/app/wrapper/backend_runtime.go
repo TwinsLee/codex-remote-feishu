@@ -322,6 +322,11 @@ func (r *codexBackendRuntime) ObserveServer(line []byte) (runtimeObserveResult, 
 	events := accountEvents
 	for _, event := range result.Events {
 		r.observePredictionTurnLocked(event)
+		if result.PredictionOutcome != "" && event.Kind == agentproto.EventThreadPredictionResult && r.predictions != nil {
+			if job := r.predictions.jobs[event.CommandID]; job != nil {
+				job.sampleOutcome = result.PredictionOutcome
+			}
+		}
 		if event, publish := r.observePredictionSampleLocked(event); publish {
 			events = append(events, event)
 		}

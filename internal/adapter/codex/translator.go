@@ -143,6 +143,9 @@ type Result struct {
 	OutboundToCodex  [][]byte
 	OutboundToParent [][]byte
 	Suppress         bool
+
+	// Private sample diagnostic for the local wrapper only, never a relay field.
+	PredictionOutcome string `json:"-"`
 }
 
 func NewTranslator(instanceID string) *Translator {

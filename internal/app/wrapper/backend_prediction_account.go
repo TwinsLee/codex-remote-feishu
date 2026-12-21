@@ -176,7 +176,7 @@ func (r *codexBackendRuntime) finishPredictionAccountProbeLocked(response predic
 			case job.frames <- job.delayedSample:
 				job.delayedSample = nil
 			default:
-				r.endPredictionJobLocked(job, false)
+				r.endPredictionJobLocked(job, false, "request_failed", "write_queue_full")
 				r.cancelNativePredictionLocked(job)
 				events = append(events, agentproto.Event{Kind: agentproto.EventThreadPredictionResult, CommandID: id,
 					ThreadID: job.command.Target.ThreadID, Prediction: &agentproto.PredictionResult{SourceTurnID: job.command.Prediction.SourceTurnID}})
@@ -204,7 +204,7 @@ func (r *codexBackendRuntime) invalidatePredictionAccountLocked(identity predict
 	r.predictionAccount.principal = identity
 	r.predictionAccount.epoch++
 	r.clearPredictionAccountProbeLocked()
-	r.cancelPredictionJobsLocked()
+	r.cancelPredictionJobsLocked("account_or_disconnect")
 	r.stopPredictionPreferenceWatchLocked()
 	return []agentproto.Event{{Kind: agentproto.EventThreadPredictionInvalidated}}
 }

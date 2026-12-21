@@ -17,7 +17,7 @@ func TestPredictionDesktopJSONContract(t *testing.T) {
 		{"BOM only is empty", `{"suggestion":"\ufeff"}`, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := parsePredictionSuggestion(tc.raw)
+			got, _, err := parsePredictionSuggestion(tc.raw)
 			if err != nil || got != tc.want {
 				t.Fatalf("desktop schema parity: got=%q err=%v want=%q", got, err, tc.want)
 			}

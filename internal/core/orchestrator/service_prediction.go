@@ -2,11 +2,13 @@ package orchestrator
 
 import (
 	"strings"
+	"time"
 
 	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
 	"github.com/kxn/codex-remote-feishu/internal/core/control"
 	"github.com/kxn/codex-remote-feishu/internal/core/eventcontract"
 	"github.com/kxn/codex-remote-feishu/internal/core/state"
+	"github.com/kxn/codex-remote-feishu/internal/debuglog"
 )
 
 // One ephemeral record per surface also remembers consumed/expired source turns.
@@ -20,42 +22,59 @@ type predictionRecord struct {
 }
 
 func (s *Service) predictionTargetCurrent(p *predictionRecord) bool {
+	current, _ := s.checkPredictionTarget(p)
+	return current
+}
+
+// Only admission logs a skip. Tick, callbacks and result validation share
+// the same checks without producing diagnostics on repeated evaluations.
+func (s *Service) checkPredictionTarget(p *predictionRecord) (bool, string) {
 	if p == nil || p.Canceled {
-		return false
+		return false, "canceled"
 	}
 	surface := s.root.Surfaces[p.SurfaceID]
 	ownSubmission := predictionOwnsSubmissionQueue(p, surface)
 	if surface == nil || surface.AttachedInstanceID != p.InstanceID || surface.SelectedThreadID != p.ThreadID ||
 		!s.surfaceIsHeadless(surface) || s.surfaceBackend(surface) != agentproto.BackendCodex || surface.Abandoning ||
 		(surface.RouteMode != state.RouteModePinned && surface.RouteMode != state.RouteModeFollowLocal) ||
-		surface.PendingHeadless != nil || (!ownSubmission && (surface.ActiveQueueItemID != "" || len(surface.QueuedQueueItemIDs) != 0)) || activePendingRequest(surface) != nil {
-		return false
+		surface.PendingHeadless != nil {
+		return false, "surface"
+	}
+	if !ownSubmission && (surface.ActiveQueueItemID != "" || len(surface.QueuedQueueItemIDs) != 0) {
+		return false, "queue"
+	}
+	if activePendingRequest(surface) != nil {
+		return false, "pending_request"
 	}
 	if p.GenerationTrigger == agentproto.PredictionTriggerCatchUp && (p.ActorUserID != surface.ActorUserID || !predictionCatchUpInputClean(surface)) {
-		return false
+		return false, "catch_up_input"
 	}
 	inst := s.root.Instances[p.InstanceID]
 	if inst == nil || !inst.Online || inst.ActiveTurnID != "" || (!ownSubmission && s.surfaceHasLiveRemoteWork(surface)) {
-		return false
+		return false, "instance_unavailable"
 	}
 	thread := inst.Threads[p.ThreadID]
 	if !ordinaryThreadVisible(thread) || thread.ForkedFromID != "" || threadRuntimeActive(thread) {
-		return false
+		return false, "thread_unavailable"
 	}
 	if source := thread.Source; source != nil {
 		if source.ParentThreadID != "" {
-			return false
+			return false, "child_thread"
 		}
 		switch source.Kind {
 		case agentproto.ThreadSourceKindCompact, agentproto.ThreadSourceKindThreadSpawn,
 			agentproto.ThreadSourceKindMemoryConsolidation, agentproto.ThreadSourceKindSubAgentOther:
-			return false
+			return false, "auxiliary_thread"
 		}
 	}
 	if goal := thread.ThreadGoal; goal != nil && !goal.Cleared && goal.Status == "active" {
-		return false
+		return false, "active_goal"
 	}
-	return true
+	return true, ""
+}
+
+func (p *predictionRecord) logSkip(reason string) {
+	debuglog.PredictionResult(p.GenerationTrigger, p.ThreadID, p.SourceTurnID, p.ID, time.Time{}, "skipped", reason)
 }
 
 func (s *Service) maybeRequestPrediction(outcome *remoteTurnOutcome) []eventcontract.Event {
@@ -65,6 +84,9 @@ func (s *Service) maybeRequestPrediction(outcome *remoteTurnOutcome) []eventcont
 	surface := outcome.Surface
 	inst := s.root.Instances[outcome.InstanceID]
 	if inst == nil || !inst.CapabilitiesDeclared || !inst.Capabilities.ThreadPrediction || s.predictionUnsupported[outcome.InstanceID] {
+		if state.IsHeadlessProductMode(surface.ProductMode) && state.EffectiveInstanceBackend(inst) == agentproto.BackendCodex {
+			debuglog.PredictionResult(agentproto.PredictionTriggerLive, outcome.ThreadID, outcome.TurnID, "", time.Time{}, "skipped", "capability")
+		}
 		return nil
 	}
 	if old := s.predictions[surface.SurfaceSessionID]; old != nil && old.InstanceID == outcome.InstanceID && old.SourceTurnID == outcome.TurnID {
@@ -73,7 +95,12 @@ func (s *Service) maybeRequestPrediction(outcome *remoteTurnOutcome) []eventcont
 	p := &predictionRecord{ID: "prediction:" + s.nextAgentCommandID(), SurfaceID: surface.SurfaceSessionID,
 		InstanceID: outcome.InstanceID, ThreadID: outcome.ThreadID, SourceTurnID: outcome.TurnID,
 		ActorUserID: outcome.Item.ActorUserID, Pending: true}
-	if p.ActorUserID == "" || p.SourceTurnID == "" || !s.predictionTargetCurrent(p) {
+	if p.ActorUserID == "" || p.SourceTurnID == "" {
+		p.logSkip("missing_source")
+		return nil
+	}
+	if current, reason := s.checkPredictionTarget(p); !current {
+		p.logSkip(reason)
 		return nil
 	}
 	if s.predictions == nil {

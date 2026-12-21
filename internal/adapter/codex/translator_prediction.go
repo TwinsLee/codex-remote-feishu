@@ -135,6 +135,7 @@ func (t *Translator) observePredictionResponse(requestID string, message map[str
 		ThreadID:   pending.ThreadID,
 		Prediction: &agentproto.PredictionResult{SourceTurnID: pending.SourceTurnID},
 	}
+	outcome := "request_failed"
 	if message["error"] != nil {
 		code, _ := lookupMap(message, "error")["code"].(float64)
 		event.ErrorMessage = jsonrpcutil.ExtractErrorMessage(message)
@@ -145,51 +146,65 @@ func (t *Translator) observePredictionResponse(requestID string, message map[str
 		}
 	} else {
 		result := lookupMap(message, "result")
-		text, _ := result["text"].(string)
+		text, isText := result["text"].(string)
 		if strings.TrimSpace(text) != "" {
 			event.Prediction.SourceTurnID, _ = result["sourceTurnId"].(string)
 			if event.Prediction.SourceTurnID != pending.SourceTurnID {
+				outcome = "source_mismatch"
 				event.ErrorMessage = "prediction source turn does not match the request"
 			}
 		}
 		if event.ErrorMessage == "" {
-			suggestion, err := parsePredictionSuggestion(text)
+			suggestion, parsed, err := parsePredictionSuggestion(text)
+			outcome = parsed
+			// A non-string field is malformed, not an intentional null suggestion.
+			// Preserve the existing no-text event in either case.
+			if !isText && result["text"] != nil {
+				outcome = "parse_failed"
+			}
 			if err != nil {
 				event.ErrorMessage = err.Error()
 			} else {
 				event.Prediction.Suggestion = suggestion
 				if t.suppressPredictionByModeration(pending.ThreadID, pending.SourceTurnID) {
+					if suggestion != "" {
+						outcome = "policy_filtered"
+					}
 					event.Prediction.Suggestion = ""
 				}
 			}
 		}
 	}
-	return Result{Suppress: true, Events: []agentproto.Event{event}}, true
+	return Result{Suppress: true, Events: []agentproto.Event{event}, PredictionOutcome: outcome}, true
 }
 
-func parsePredictionSuggestion(text string) (string, error) {
+func parsePredictionSuggestion(text string) (string, string, error) {
 	if strings.TrimSpace(text) == "" {
-		return "", nil
+		return "", "no_text", nil
 	}
 	decoder := json.NewDecoder(strings.NewReader(text))
 	var object map[string]json.RawMessage
 	if err := decoder.Decode(&object); err != nil || object == nil {
-		return "", fmt.Errorf("prediction JSON must be an object")
+		return "", "parse_failed", fmt.Errorf("prediction JSON must be an object")
 	}
 	raw, exists := object["suggestion"]
 	if !exists {
-		return "", fmt.Errorf("prediction JSON requires the suggestion key")
+		return "", "parse_failed", fmt.Errorf("prediction JSON requires the suggestion key")
 	}
 	var value *string
 	if err := json.Unmarshal(raw, &value); err != nil {
-		return "", fmt.Errorf("prediction JSON requires a suggestion string or null")
+		return "", "parse_failed", fmt.Errorf("prediction JSON requires a suggestion string or null")
 	}
 	var extra any
 	if err := decoder.Decode(&extra); err != io.EOF {
-		return "", fmt.Errorf("prediction JSON must contain one object")
+		return "", "parse_failed", fmt.Errorf("prediction JSON must contain one object")
 	}
 	if value == nil {
-		return "", nil
+		return "", "suggestion_null", nil
 	}
-	return xutil.TrimECMAScriptSpace(*value), nil
+	suggestion := xutil.TrimECMAScriptSpace(*value)
+	if suggestion == "" {
+		return "", "suggestion_blank", nil
+	}
+	return suggestion, "generated", nil
 }

@@ -7,6 +7,7 @@ import (
 	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
 	"github.com/kxn/codex-remote-feishu/internal/core/eventcontract"
 	"github.com/kxn/codex-remote-feishu/internal/core/state"
+	"github.com/kxn/codex-remote-feishu/internal/debuglog"
 )
 
 type predictionCatchUpSelection struct {
@@ -53,16 +54,19 @@ func (s *Service) resumePredictionCatchUp(surface *state.SurfaceConsoleRecord) [
 	}
 	delete(s.predictionCatchUpTargets, surface.SurfaceSessionID)
 	if (!target.ExpiresAt.IsZero() && !s.now().Before(target.ExpiresAt)) || surface.AttachedInstanceID != target.InstanceID || surface.SelectedThreadID != target.ThreadID {
+		debuglog.PredictionResult(agentproto.PredictionTriggerCatchUp, target.ThreadID, "", "", time.Time{}, "skipped", "stale_target")
 		return nil
 	}
 	inst := s.root.Instances[target.InstanceID]
 	if inst == nil || !inst.CapabilitiesDeclared || !inst.Capabilities.ThreadPrediction || !inst.Capabilities.ThreadPredictionCatchUp || s.predictionUnsupported[target.InstanceID] {
+		debuglog.PredictionResult(agentproto.PredictionTriggerCatchUp, target.ThreadID, "", "", time.Time{}, "skipped", "capability")
 		return nil
 	}
 	p := &predictionRecord{ID: "prediction:" + s.nextAgentCommandID(), SurfaceID: surface.SurfaceSessionID,
 		InstanceID: target.InstanceID, ThreadID: target.ThreadID, ActorUserID: target.ActorUserID,
 		GenerationTrigger: agentproto.PredictionTriggerCatchUp, Pending: true}
-	if !s.predictionTargetCurrent(p) {
+	if current, reason := s.checkPredictionTarget(p); !current {
+		p.logSkip(reason)
 		return nil
 	}
 	if s.predictions == nil {

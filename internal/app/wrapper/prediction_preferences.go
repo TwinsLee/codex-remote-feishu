@@ -144,7 +144,7 @@ func (r *codexBackendRuntime) watchPredictionPreferenceLocked(relayCtx context.C
 			}
 			if !watch.invalidated {
 				logPredictionPreferenceInvalidation(ctx, readErr)
-				r.cancelPredictionJobsLocked()
+				r.cancelPredictionJobsLocked("preference")
 				watch.invalidated = true
 			}
 			// SendEvents enqueues to the bounded relay outbox. Keep the notification
@@ -181,13 +181,14 @@ func (r *codexBackendRuntime) stopIdlePredictionPreferenceWatchLocked() {
 	r.stopPredictionPreferenceWatchLocked()
 }
 
-func (r *codexBackendRuntime) endPredictionJobLocked(job *predictionJob, published bool) {
+func (r *codexBackendRuntime) endPredictionJobLocked(job *predictionJob, published bool, outcome, reason string) {
 	job.cancel()
 	delete(r.predictions.jobs, job.command.CommandID)
 	if watch := r.predictions.preferenceWatch; watch != nil && published {
 		watch.published = true
 	}
 	r.stopIdlePredictionPreferenceWatchLocked()
+	job.logResult(outcome, reason)
 }
 
 func predictionHasSuggestion(event agentproto.Event) bool {
@@ -195,7 +196,7 @@ func predictionHasSuggestion(event agentproto.Event) bool {
 }
 
 func (r *codexBackendRuntime) invalidatePredictionPreferenceLocked() agentproto.Event {
-	r.cancelPredictionJobsLocked()
+	r.cancelPredictionJobsLocked("preference")
 	r.stopPredictionPreferenceWatchLocked()
 	return predictionPreferenceInvalidated()
 }

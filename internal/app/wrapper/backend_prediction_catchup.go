@@ -160,12 +160,12 @@ func reusablePredictionResult(job *predictionJob, event agentproto.Event) bool {
 		event.Prediction.SourceTurnID != "" && !job.sourceStale
 }
 
-func (r *codexBackendRuntime) publishCatchUpPredictionLocked(relayCtx context.Context, job *predictionJob, sender relayEventSender, result agentproto.PredictionResult) {
+func (r *codexBackendRuntime) publishCatchUpPredictionLocked(relayCtx context.Context, job *predictionJob, sender relayEventSender, result agentproto.PredictionResult, outcome, reason string) {
 	event := predictionEmptyResult(job.command)
 	event.Prediction = &result
 	r.watchPredictionPreferenceLocked(relayCtx, job.preference, sender)
 	published := sender.SendEvents([]agentproto.Event{event}) == nil && predictionHasSuggestion(event)
-	r.endPredictionJobLocked(job, published)
+	r.endPredictionJobLocked(job, published, outcome, reason)
 }
 
 func (r *codexBackendRuntime) observePredictionTurnLocked(event agentproto.Event) {

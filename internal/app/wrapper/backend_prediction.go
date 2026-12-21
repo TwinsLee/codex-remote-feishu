@@ -13,6 +13,7 @@ import (
 
 	"github.com/kxn/codex-remote-feishu/internal/adapter/codex"
 	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
+	"github.com/kxn/codex-remote-feishu/internal/debuglog"
 )
 
 // Desktop sendInternalRequest and sampleThread each wait 30 seconds for their
@@ -22,6 +23,8 @@ const predictionResponseTimeout = 30 * time.Second
 const predictionCanceledRequestLimit = 128
 
 type predictionJob struct {
+	started       time.Time
+	sampleOutcome string // retained while the native result waits for an account probe
 	ctx           context.Context
 	preference    *predictionPreferenceState
 	cancel        context.CancelFunc
@@ -35,6 +38,12 @@ type predictionJob struct {
 	sampleSent    bool
 	delayedSample []byte
 	sourceStale   bool
+}
+
+func (job *predictionJob) logResult(outcome, reason string) {
+	cmd := job.command
+	debuglog.PredictionResult(cmd.Prediction.GenerationTrigger, cmd.Target.ThreadID, cmd.Prediction.SourceTurnID,
+		cmd.CommandID, job.started, outcome, reason)
 }
 
 type pendingPredictionRPC struct {
@@ -80,19 +89,24 @@ func (r *codexBackendRuntime) HandlePrediction(ctx context.Context, command agen
 		}
 		job := r.predictions.jobs[requestID]
 		if job != nil {
-			r.endPredictionJobLocked(job, false)
+			r.endPredictionJobLocked(job, false, "canceled", "command")
 			r.cancelNativePredictionLocked(job)
 		}
 		r.mu.Unlock()
 		return true
 	}
-	if r.predictions.jobs[command.CommandID] != nil ||
-		(command.CommandID != "" && slices.Contains(r.predictions.canceledRequests[:], command.CommandID)) {
+	if r.predictions.jobs[command.CommandID] != nil {
 		r.mu.Unlock()
 		return true
 	}
+	if command.CommandID != "" && slices.Contains(r.predictions.canceledRequests[:], command.CommandID) {
+		r.mu.Unlock()
+		debuglog.PredictionResult(command.Prediction.GenerationTrigger, command.Target.ThreadID, command.Prediction.SourceTurnID,
+			command.CommandID, time.Time{}, "canceled", "before_request")
+		return true
+	}
 	jobCtx, cancel := context.WithCancel(ctx)
-	job := &predictionJob{ctx: jobCtx, cancel: cancel, command: command, frames: frames}
+	job := &predictionJob{started: time.Now(), ctx: jobCtx, cancel: cancel, command: command, frames: frames}
 	r.predictions.jobs[command.CommandID] = job
 	r.predictionAccount.frames, r.predictionAccount.sender = frames, sender
 	r.mu.Unlock()
@@ -254,6 +268,9 @@ func (r *codexBackendRuntime) preparePrediction(relayCtx context.Context, job *p
 	if catchUp {
 		command.Prediction.SourceTurnID = ""
 	}
+	// Only the current owner logs a preparation exit. Cancellation may
+	// already have finished this job while it was outside the mutex.
+	outcome, reason := "skipped", "invalid_request"
 	completed := false
 	defer func() {
 		if completed {
@@ -263,7 +280,10 @@ func (r *codexBackendRuntime) preparePrediction(relayCtx context.Context, job *p
 		current := r.predictions.jobs[command.CommandID] == job
 		canceled := errors.Is(job.ctx.Err(), context.Canceled)
 		if current {
-			r.endPredictionJobLocked(job, false)
+			if canceled {
+				outcome, reason = "canceled", "context"
+			}
+			r.endPredictionJobLocked(job, false, outcome, reason)
 		}
 		r.mu.Unlock()
 		if current && !canceled {
@@ -282,16 +302,30 @@ func (r *codexBackendRuntime) preparePrediction(relayCtx context.Context, job *p
 	}
 	token, identity, routing, err := r.predictionAuthentication(job)
 	if err != nil {
+		outcome, reason = "request_failed", "auth"
 		return
 	}
 	preferences, allowed := r.predictionPreferencesForJob(job, identity)
 	if !allowed {
+		reason = "preference"
+		if preferences == nil {
+			outcome = "request_failed"
+		}
 		r.clearPredictionResultsForJob(job)
 		return
 	}
 	job.preference = preferences
 	config, err := r.predictionConfigForJob(job, token, identity, routing)
-	if err != nil || !config.Enabled || (!catchUp && config.LiveSampleRate <= r.predictions.sample()) {
+	if err != nil {
+		outcome, reason = "request_failed", "config"
+		return
+	}
+	if !config.Enabled {
+		reason = "disabled"
+		return
+	}
+	if !catchUp && config.LiveSampleRate <= r.predictions.sample() {
+		reason = "sample_rate"
 		return
 	}
 	params := map[string]any{"threadId": command.Target.ThreadID}
@@ -300,6 +334,7 @@ func (r *codexBackendRuntime) preparePrediction(relayCtx context.Context, job *p
 	}
 	resume, err := r.predictionRPC(job.ctx, frames, "thread/resume", params)
 	if err != nil {
+		outcome, reason = "request_failed", "resume"
 		return
 	}
 	var state struct {
@@ -310,55 +345,81 @@ func (r *codexBackendRuntime) preparePrediction(relayCtx context.Context, job *p
 			Mode string `json:"mode"`
 		} `json:"collaborationMode"`
 	}
-	if json.Unmarshal(resume, &state) != nil || state.ModelProvider != "openai" || state.Model == "" || (state.CollaborationMode != nil && state.CollaborationMode.Mode == "plan") || slices.Contains(config.UnsupportedModels, state.Model) {
+	if json.Unmarshal(resume, &state) != nil {
+		outcome, reason = "request_failed", "resume_decode"
+		return
+	}
+	if state.ModelProvider != "openai" || state.Model == "" || (state.CollaborationMode != nil && state.CollaborationMode.Mode == "plan") || slices.Contains(config.UnsupportedModels, state.Model) {
+		reason = "model_or_mode"
 		return
 	}
 	if catchUp {
 		command.Prediction.SourceTurnID = r.resolveCatchUpPredictionTurn(job, command, resume, expectedSource)
 		if command.Prediction.SourceTurnID == "" {
+			reason = "catch_up_source"
 			return
 		}
 	}
 	controls := r.predictionControlsForJob(job, token, identity, routing)
-	if !controls.Evaluated || (catchUp && !waitCatchUpPredictionDelay(job.ctx, controls.CatchUpDelay)) {
+	if !controls.Evaluated {
+		outcome, reason = "request_failed", "controls"
+		return
+	}
+	if catchUp && !waitCatchUpPredictionDelay(job.ctx, controls.CatchUpDelay) {
+		outcome, reason = "canceled", "catch_up_delay"
 		return
 	}
 	if !catchUp {
 		if allowed, err := r.desktopPredictionAllowed(job.ctx, job.preference); !allowed {
 			logPredictionPreferenceReadError(job.ctx, "before sampling", err)
+			reason = "preference"
+			if err != nil {
+				outcome = "request_failed"
+			}
 			r.clearPredictionResultsForJob(job)
 			return
 		}
 	}
 	if !r.lockVerifiedPredictionAccount(job) {
+		reason = "account"
 		return
 	}
 	defer r.mu.Unlock()
 	// Keep invalidation ahead of a new sample if the relay outbox was full.
 	if watch := r.predictions.preferenceWatch; watch != nil && watch.invalidated {
+		reason = "preference_invalidated"
 		return
 	}
 	if catchUp {
 		if job.sourceStale {
+			reason = "stale_source"
 			return
 		}
 		// Account verification can wait on a probe, so recheck the persisted
 		// preference before serving a cache hit without a native sample response.
 		if allowed, err := r.desktopPredictionAllowed(job.ctx, job.preference); !allowed {
 			logPredictionPreferenceReadError(job.ctx, "before serving catch-up result", err)
+			reason = "preference"
+			if err != nil {
+				outcome = "request_failed"
+			}
 			clear(r.predictions.results)
 			return
 		}
 		if cached, ok := r.predictions.results[command.Target.ThreadID]; ok && samePredictionPrincipal(cached.principal, job.principal) &&
 			cached.result.SourceTurnID == command.Prediction.SourceTurnID {
-			r.publishCatchUpPredictionLocked(relayCtx, job, sender, cached.result)
+			cacheReason := "cached_empty"
+			if cached.result.Suggestion != "" {
+				cacheReason = "cached_suggestion"
+			}
+			r.publishCatchUpPredictionLocked(relayCtx, job, sender, cached.result, "cache_hit", cacheReason)
 			completed = true
 			return
 		}
 		if config.CatchUpSampleRate <= r.predictions.sample() {
 			result := agentproto.PredictionResult{SourceTurnID: command.Prediction.SourceTurnID}
 			r.cachePredictionResultLocked(job, result)
-			r.publishCatchUpPredictionLocked(relayCtx, job, sender, result)
+			r.publishCatchUpPredictionLocked(relayCtx, job, sender, result, "skipped", "sample_rate")
 			completed = true
 			return
 		}
@@ -366,6 +427,7 @@ func (r *codexBackendRuntime) preparePrediction(relayCtx context.Context, job *p
 	r.translator.SetPredictionPolicy(controls.ModerationPolicy)
 	outbound, err := r.translator.TranslatePredictionRequest(command, codex.PredictionOptions{Prompt: config.Prompt, PromptWithSchema: config.PromptWithSchema, Effort: config.Effort, GenerationTrigger: trigger, InterruptOnCancel: controls.InterruptOnCancel && predictionInterruptSupported(r.nativeUserAgent)})
 	if err != nil {
+		outcome, reason = "request_failed", "translate"
 		return
 	}
 	// The write queue is bounded; do not hold the native observer mutex waiting on it.
@@ -375,6 +437,7 @@ func (r *codexBackendRuntime) preparePrediction(relayCtx context.Context, job *p
 	case frames <- frame:
 	default:
 		r.translator.DiscardUnsentPrediction(command.CommandID)
+		outcome, reason = "request_failed", "write_queue_full"
 		return
 	}
 	job.sampled = true
@@ -397,7 +460,7 @@ func (r *codexBackendRuntime) waitPredictionSample(job *predictionJob, timer *ti
 		r.mu.Unlock()
 		return
 	}
-	r.endPredictionJobLocked(job, false)
+	r.endPredictionJobLocked(job, false, "sample_timeout", "deadline")
 	r.cancelNativePredictionLocked(job)
 	r.mu.Unlock()
 	_ = sender.SendEvents([]agentproto.Event{predictionEmptyResult(command)})
@@ -412,17 +475,17 @@ func (r *codexBackendRuntime) observePredictionSampleLocked(event agentproto.Eve
 		return event, true
 	}
 	if job.ctx.Err() != nil {
-		r.endPredictionJobLocked(job, false)
+		r.endPredictionJobLocked(job, false, "canceled", "context")
 		return agentproto.Event{}, false
 	}
 	if job.sourceStale && job.command.Prediction.GenerationTrigger == agentproto.PredictionTriggerCatchUp {
-		r.endPredictionJobLocked(job, false)
+		r.endPredictionJobLocked(job, false, "skipped", "stale_source")
 		return predictionEmptyResult(job.command), true
 	}
 	if predictionHasSuggestion(event) {
 		allowed, err := r.desktopPredictionAllowed(job.ctx, job.preference)
 		if job.ctx.Err() != nil {
-			r.endPredictionJobLocked(job, false)
+			r.endPredictionJobLocked(job, false, "canceled", "context")
 			return agentproto.Event{}, false
 		}
 		if !allowed {
@@ -433,7 +496,7 @@ func (r *codexBackendRuntime) observePredictionSampleLocked(event agentproto.Eve
 			// A read failure blocks this result. The preference watch still
 			// verifies whether earlier suggestions remain usable.
 			logPredictionPreferenceReadError(job.ctx, "before publishing sample", err)
-			r.endPredictionJobLocked(job, false)
+			r.endPredictionJobLocked(job, false, "request_failed", "preference")
 			return predictionEmptyResult(job.command), true
 		}
 	}
@@ -457,7 +520,7 @@ func (r *codexBackendRuntime) finishPredictionSampleLocked(job *predictionJob, e
 			r.cachePredictionResultLocked(job, *event.Prediction)
 		}
 	}
-	r.endPredictionJobLocked(job, published)
+	r.endPredictionJobLocked(job, published, job.sampleOutcome, "native")
 }
 
 func (r *codexBackendRuntime) CancelPredictions() {
@@ -481,7 +544,7 @@ func (r *codexBackendRuntime) queuePredictionCancelLocked(requestID string, fram
 	}
 }
 
-func (r *codexBackendRuntime) cancelPredictionJobsLocked() {
+func (r *codexBackendRuntime) cancelPredictionJobsLocked(reason string) {
 	if r.predictions == nil {
 		return
 	}
@@ -490,6 +553,7 @@ func (r *codexBackendRuntime) cancelPredictionJobsLocked() {
 		job.cancel()
 		r.cancelNativePredictionLocked(job)
 		delete(r.predictions.jobs, id)
+		job.logResult("canceled", reason)
 	}
 }
 

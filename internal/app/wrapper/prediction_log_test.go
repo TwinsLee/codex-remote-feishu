@@ -38,7 +38,7 @@ func checkPredictionLog(t *testing.T, logs, outcome string, fields ...string) {
 		t.Fatalf("wanted one prediction result, got %d: %s", len(entries), logs)
 	}
 	line := entries[0]
-	for _, want := range append(fields, "outcome="+outcome, "elapsed_ms=", "thread=thread") {
+	for _, want := range append(fields, "outcome="+outcome+" ", "elapsed_ms=", "thread=thread") {
 		if !strings.Contains(line, want) {
 			t.Fatalf("missing %q in %q", want, line)
 		}
@@ -65,7 +65,8 @@ func TestPredictionLogNativeOutcomes(t *testing.T) {
 		{"absent", nil, "no_text", "", false},
 		{"empty", " ", "no_text", "", false},
 		{"malformed text field", 42, "parse_failed", "", false},
-		{"malformed", "PRIVATE", "parse_failed", "", true},
+		{"plain", " PRIVATE ", "recovered_plain", "PRIVATE", false},
+		{"malformed", `{"suggestion":"PRIVATE`, "parse_failed", "", true},
 		{"wrong type", `{"suggestion":["PRIVATE"]}`, "parse_failed", "", true},
 		{"missing field", `{"PRIVATE":true}`, "parse_failed", "", true},
 		{"trailing", `{"suggestion":null} {}`, "parse_failed", "", true},

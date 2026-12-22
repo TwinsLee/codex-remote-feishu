@@ -145,9 +145,8 @@ type Result struct {
 	Suppress         bool
 
 	// Private sample diagnostics for the local wrapper only, never relay fields.
-	PredictionOutcome      string `json:"-"`
-	PredictionFailedText   string `json:"-"`
-	PredictionPlainTextHit bool   `json:"-"`
+	PredictionOutcome    string `json:"-"`
+	PredictionFailedText string `json:"-"`
 }
 
 func NewTranslator(instanceID string) *Translator {

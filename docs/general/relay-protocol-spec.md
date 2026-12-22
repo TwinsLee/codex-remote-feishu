@@ -1,8 +1,8 @@
 # Relay Protocol Spec
 
 > Type: `general`
-> Updated: `2026-12-21`
-> Summary: 说明建议解析失败时只恢复带字节顺序标记或完整代码块的单条非空建议。
+> Updated: `2026-12-22`
+> Summary: 补充预测返回单行纯文本时的恢复规则，保持原有提示词和事件结构。
 
 ## 1. 文档定位
 
@@ -660,7 +660,7 @@ Predictions 使用独立 command/result，不产生普通代理 turn，也不与
 
 - `thread.prediction.request`：`commandId` 唯一标识本次采样，`target.threadId` 是当前用户根线程，`origin.surface` / `origin.userId` 保留发起 surface 和用户。`prediction.generationTrigger` 省略或为 `live` 时，`prediction.sourceTurnId` 是已成功结束的源轮次；为 `catch_up` 时源 ID 可先省略，由 wrapper 私有准备核实最新原生终态轮次后冻结。其他模式拒绝且不回退 live。`prediction.instanceId` 冻结原实例，仅供 daemon 选路。若原生写队列未接收采样帧，wrapper 清理未发送请求的关联并回传空结果。
 - `thread.prediction.cancel`：同样保留原实例和 thread，`prediction.requestCommandId` 指向原采样 command；不能随 surface 后续切换改投另一个实例。wrapper 在内存中记住最近 128 个不同的取消 ID，覆盖取消先于请求到达的情况；命中时跳过该请求的原生准备。
-- `thread.prediction.result`：事件 `commandId` 回指原 request，`threadId` 与 `prediction.sourceTurnId` 保留源绑定。`prediction.suggestion` 是按桌面原生 schema 解析的单条建议，不另加长度或语言限制；无文本或空建议不展示，解析错误通过 `errorMessage` 返回。`prediction.unsupported=true` 表示采样 RPC 返回 `-32601`，或返回 `-32600` 且消息严格以 ``Invalid request: unknown variant `thread/sample`,`` 开头；源轮次过期、未加载或其他方法错误不能标为不支持。
+- `thread.prediction.result`：事件 `commandId` 回指原 request，`threadId` 与 `prediction.sourceTurnId` 保留源绑定。`prediction.suggestion` 是解析后的一条建议，正常 JSON 的建议不限语言和长度；无文本或空建议不展示，解析错误通过 `errorMessage` 返回。`prediction.unsupported=true` 表示采样 RPC 返回 `-32601`，或返回 `-32600` 且消息严格以 ``Invalid request: unknown variant `thread/sample`,`` 开头；源轮次过期、未加载或其他方法错误不能标为不支持。
 - `thread.prediction.invalidated`：native 退出 ChatGPT 鉴权模式、当前身份变化或无法验证，或者桌面建议开关关闭时，wrapper 取消原准备与采样，通知 daemon 撤销该实例的建议及未提交草稿。事件只携带 kind。 relay 出站队列满时保留一条撤销，排在已有的数据之后，同一实例的连续撤销合并。ChatGPT 状态通知本身不含身份，wrapper 用私有 `getAuthStatus` 读取当前身份，不刷新凭据；首次准备时将原生鉴权响应绑定到账号后才继续，写入采样帧前重新核对账号。身份核验 RPC 沿用 30 秒上限，返回错误、无法入队或超时则撤销旧建议。同一身份保留采样，等待确认期间的候选建议仍受原采样期限约束。
 
 Codex wrapper 显式声明 `Capabilities.ThreadPrediction`（wire 字段 `threadPrediction`），仅证明 wrapper 能译码这些 command，不能证明其底层 CLI 支持采样。旧 wrapper 未显式声明时不发送新 command，也不把能力补入 legacy 默认值。底层 CLI 返回上述明确不支持错误后，orchestrator 在本次实例连接内停止自动采样，并只提示一次；断线后的新连接重新判定。其他采样失败不影响原会话的正常完成结果。
@@ -677,7 +677,11 @@ translator 把准备后的 request 译为 `thread/sample`，prompt 优先原样�
 
 建议先按桌面规则解析。只读顶层 `suggestion`，值可为字符串或 `null`。字符串去掉首尾空白，额外属性忽略，不限语言和长度。正常返回的内容和空建议都沿用原处理。
 
-只有原解析失败时，才尝试移除开头的字节顺序标记（BOM）或包住全部内容的单层三反引号代码块（无语言或 JSON）。内部必须是一个完整对象，且只有一个 `suggestion` 字段，其值须为去掉首尾空白后仍非空的字符串。恢复出的建议沿用原有的来源、账号、偏好和内容检查。裸 `null`、附加说明、多个字段或对象、截断、内容检查未通过等均保留原解析失败结果，不生成新的空结果缓存，不追加模型请求。
+只有原解析失败时，才尝试移除开头的字节顺序标记（BOM）或包住全部内容的单层三反引号代码块（无语言或 JSON）。内部必须是一个完整对象，且只有一个 `suggestion` 字段，其值须为去掉首尾空白后仍非空的字符串。
+
+仍未解析出建议时，仅对原始 `result.text` 尝试纯文本恢复。去掉首尾空白后，接受不超过 200 个 Unicode 码点的单行正文，不按语言、句式或问号数量筛选。排除空结果标记、JSON 值、带花括号、方括号或反引号的内容、常见列表和建议标签、控制字符及损坏的文本。不从多行或结构化片段中提取局部内容。
+
+恢复出的建议沿用原有的来源、账号、偏好和内容检查。裸 `null`、损坏的 JSON、未通过内容检查的恢复候选等均保留原解析失败结果，不生成新的空结果缓存，不追加模型请求。
 
 采样要求 native source 已加载、是持久化根线程，且 `expectedTurnId` 仍为最新已结束轮次；不通过普通 fork/turn 或工具调用作兼容降级。`disableMcp` 不是“关闭所有工具”的承诺；无文本、工具尝试或无有效 suggestion 时不展示建议。wrapper 对齐桌面 `sampleThread`：原生请求发出后等待 30 秒，超时按原 RPC id 尽力取消并回传一次空 `thread.prediction.result`；orchestrator 不再从正文结束时间追加总期限，取消后的迟到结果仍被丢弃。准备阶段各次原生 RPC 分别沿用桌面默认的 30 秒响应上限，配置 HTTP 请求由当前取消上下文约束，不另加总期限；`interruptOnCancel` 仅在官方 `codex-app-cumberbatch-interrupt-on-cancel` 为 true 且 native CLI >= `0.167.0-alpha.1` 时开启。原生版本取自初始化响应的 `userAgent`，精确识别 `Codex Desktop/` 与 `Codex Remote Headless/`；未知客户端名称或缺失版本时不启用该参数。macOS wrapper 从已安装桌面读取版本、安装标识、语言等上下文，以当前 native 账号向桌面同源 `/wham/statsig/bootstrap` 获取开关与 `codex-app-cumberbatch-mod-policy`，校验返回的 user/account。开关与 policy 只按 principal 留在当前进程内存；进程重启后的首次预测重新获取，暂不添加运行期轮询；提示词的桌面 5 分钟缓存仍保留。官方 bootstrap 查询或校验失败时跳过建议。有效 bootstrap 缺少可选 moderation policy 时沿用桌面的默认行为。
 

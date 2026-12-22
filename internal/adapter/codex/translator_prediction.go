@@ -166,9 +166,12 @@ func (t *Translator) observePredictionResponse(requestID string, message map[str
 			if err != nil {
 				// Only promote a usable suggestion. A filtered or empty recovery
 				// must not turn a parse failure into a cached empty result.
-				if recovered := wrappedPredictionSuggestion(text); recovered != "" &&
-					!t.suppressPredictionByModeration(pending.ThreadID, pending.SourceTurnID) {
-					outcome = "recovered"
+				recovered, kind := wrappedPredictionSuggestion(text), "recovered"
+				if recovered == "" {
+					recovered, kind = plainPredictionSuggestion(text), "recovered_plain"
+				}
+				if recovered != "" && !t.suppressPredictionByModeration(pending.ThreadID, pending.SourceTurnID) {
+					outcome = kind
 					event.Prediction.Suggestion = recovered
 				} else {
 					event.ErrorMessage = err.Error()
@@ -188,8 +191,6 @@ func (t *Translator) observePredictionResponse(requestID string, message map[str
 	return Result{
 		Suppress: true, Events: []agentproto.Event{event},
 		PredictionOutcome: outcome, PredictionFailedText: failedText,
-		PredictionPlainTextHit: plainTextPredictionCandidate(failedText) &&
-			!t.suppressPredictionByModeration(pending.ThreadID, pending.SourceTurnID),
 	}, true
 }
 

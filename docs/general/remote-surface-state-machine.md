@@ -1,8 +1,8 @@
 # Remote Surface 核心状态机
 
 > Type: `general`
-> Updated: `2026-12-21`
-> Summary: 在本机失败记录中单独标记纯文本候选，保留原解析结果和补取规则。
+> Updated: `2026-12-22`
+> Summary: 说明纯文本建议的展示条件、日志和私有失败记录。
 > 1. visible 但 contract mismatch 的 workspace/session 仍然可见，不会再被 `/list`、`/use`、workspace recency、target picker 直接吞掉；
 > 2. 这些 mismatch 候选不会再假装“可直接接管”；
 > 3. detached `/use`、headless exact-thread restore、workspace attach、startup resume、`/mode` backend switch、`/claudeprofile`、`/codexprofile`、`/opencodeprofile` 现在都会统一先判定 `attach visible compatible / reuse managed compatible / restart managed incompatible / fresh-start matching headless / reject`，而不是各自维护平行 continuation；
@@ -1345,13 +1345,13 @@ Predictions 使用独立表单与易失编辑内容，不覆盖普通草稿载�
 
 #### 4.19.1 在出错机器上排查建议解析失败
 
-`prediction result` 常规日志只记结果和关联信息。直接解析得到非空建议记为 `generated`，按[建议解析规则](./relay-protocol-spec.md#5432-predictions-旁路采样合同)容错恢复出非空建议记为 `recovered`。两者都只说明生成成功，飞书送达需另查。裸 `null` 和带解释的文字仍记为 `parse_failed`，不会占用空结果缓存。模型明确返回 `{"suggestion":null}` 时仍记为 `suggestion_null`，属于正常的无建议。
+`prediction result` 常规日志只记结果和关联信息。非空建议按[建议解析规则](./relay-protocol-spec.md#5432-predictions-旁路采样合同)区分来源。直接解析 JSON 记为 `generated`，恢复带字节顺序标记或完整代码块的 JSON 记为 `recovered`，直接采用单行纯文本记为 `recovered_plain`。三者都只说明生成成功，飞书送达需另查。裸 `null` 和损坏的结构化结果仍记为 `parse_failed`，不会占用空结果缓存。模型明确返回 `{"suggestion":null}` 时仍记为 `suggestion_null`，属于正常的无建议。
 
 macOS 和 Linux 默认不保留原文。需要排查时，由运行 wrapper 的用户在服务的状态目录下创建 `prediction-failures` 子目录，权限设为 `0700`。目录不存在、属于其他用户、权限不符或是符号链接时不写入。移走目录即可停止后续记录，已有文件仍由该用户保管。
 
 仅当有效采样返回的 `result.text` 是解析失败的字符串时，wrapper 在该目录写入权限为 `0600` 的 JSON 文件。按时间保留该状态目录下各实例最近 1,000 条。用 `thread`、`turn`、`command` 对照常规日志，读取 `time` 和未经裁剪的 `text`。原文可能包含私密信息，不应附在公开问题或日志包里。记录不发往飞书，不参与补取、恢复、重试或建议展示。
 
-新写入的私有失败记录用 `plain_text_hit` 标记纯文本观察结果，旧记录缺少该字段时不计入统计。仅在单行、不超过 200 个 Unicode 码点的文本中匹配明确的中文请求或提问特征，排除部分助手口吻、举例、代码、多个候选等情况，并沿用来源轮次的内容过滤。`true` 只表示规则命中，仍需人工判断是否适合作为下一句。命中和未命中都保留 `parse_failed`，常规日志和传输事件均不带该标记，不生成建议、不写空结果缓存、不追加模型请求。
+纯文本恢复成功后按普通建议展示、编辑和复用，仍需用户明确发送。成功时不另存失败原文。私有文件的 `plain_text_hit` 兼容旧版观察记录，新失败记录中该值为 `false`。统计实际恢复次数时按常规日志的 `outcome=recovered_plain` 计数，旧记录不会回填或触发展示。
 
 ## 5. 主要状态迁移
 

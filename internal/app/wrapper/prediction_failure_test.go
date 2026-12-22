@@ -193,12 +193,12 @@ func TestPredictionFailureLocalOnly(t *testing.T) {
 	}
 }
 
-func TestPredictionPlainTextObservation(t *testing.T) {
+func TestPredictionPlainTextRecovery(t *testing.T) {
 	const request = "帮我看看 PRIVATE 的问题，先跟我讨论，别动手。"
 	for _, tc := range []struct {
-		name string
-		text string
-		hit  bool
+		name    string
+		text    string
+		recover bool
 	}{
 		{"request", request, true},
 		{"direct question", "为什么这次只显示了两条？", true},
@@ -207,16 +207,16 @@ func TestPredictionPlainTextObservation(t *testing.T) {
 		{"200 runes", "帮我" + strings.Repeat("查", 198), true},
 		{"201 runes", "帮我" + strings.Repeat("查", 199), false},
 		{"moderated", request, false},
-		{"no request", "继续", false},
+		{"short", "继续", true},
+		{"multiple questions", "那具体怎么查？数据呢？先别动手。", true},
+		{"no phrase filter", "A 或者 B？先比较 v1.2 和 v1.3。", true},
+		{"unicode", "Et après ? Pourquoi l’écart ? 🙂", true},
+		{"punctuation", "先对比 Linux/Windows 的 CI，看看 #947。", true},
+		{"version", "1.2 和 1.3 差在哪里？", true},
+		{"empty marker", "无建议。", false},
 		{"no suggestion", "NONE", false},
 		{"bare null", "null", false},
-		{"assistant", "你把原文发我看看，我来帮你判断。", false},
-		{"assistant question", "需要我帮你继续检查吗？", false},
-		{"request for input", "请你提供完整信息，方便进一步排查。", false},
-		{"incomplete request", "帮我", false},
-		{"explanation", "用户希望我回答为什么没有显示？", false},
-		{"example", "例如，帮我看看这份草稿。", false},
-		{"two candidates", "帮我看一下？或者你先改一下？", false},
+		{"wrong source", request, false},
 		{"label", "下一步建议：帮我看看。", false},
 		{"markup", "- 帮我看看。", false},
 		{"code", "帮我看看 `foo()` 的结果。", false},
@@ -244,34 +244,53 @@ func TestPredictionPlainTextObservation(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			raw, err := json.Marshal(map[string]any{"id": sample["id"], "result": map[string]any{"sourceTurnId": "turn", "text": tc.text}})
+			source := "turn"
+			if tc.name == "wrong source" {
+				source = "other"
+			}
+			raw, err := json.Marshal(map[string]any{"id": sample["id"], "result": map[string]any{"sourceTurnId": source, "text": tc.text}})
 			if err != nil {
 				t.Fatal(err)
 			}
 			got, err := r.ObserveServer(raw)
-			if err != nil || !got.Suppress || len(got.Events) != 1 || got.Events[0].ErrorMessage == "" || got.Events[0].Prediction.Suggestion != "" || len(got.OutboundToChild)+len(got.OutboundToParent) != 0 {
-				t.Fatal("observation changed the failure event")
+			if err != nil || !got.Suppress || len(got.Events) != 1 || len(got.OutboundToChild)+len(got.OutboundToParent) != 0 {
+				t.Fatal("unexpected sample forwarding")
 			}
+			event := got.Events[0]
 			r.mu.Lock()
 			_, cached := r.predictions.results["thread"]
 			r.mu.Unlock()
 			logs := read()
-			checkPredictionLog(t, logs, "parse_failed", "reason=native")
-			relay, err := json.Marshal(got)
-			if err != nil || cached || bytes.Contains(relay, []byte("PRIVATE")) || strings.Contains(logs+string(relay), "plain_text_hit") {
-				t.Fatal("local observation escaped")
-			}
 			files, err := os.ReadDir(dir)
-			if err != nil || len(files) != 1 {
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.recover {
+				checkPredictionLog(t, logs, "recovered_plain", "reason=native")
+				if event.ErrorMessage != "" || event.Prediction.Suggestion != tc.text || !cached || len(files) != 0 {
+					t.Fatal("expected the same suggestion, cache and private storage behavior as a JSON success")
+				}
+				return
+			}
+			relay, err := json.Marshal(got)
+			if err != nil || event.ErrorMessage == "" || event.Prediction.Suggestion != "" || cached || bytes.Contains(relay, []byte("PRIVATE")) {
+				t.Fatal("unexpected suggestion or leaked sample")
+			}
+			if tc.name == "wrong source" {
+				checkPredictionLog(t, logs, "source_mismatch")
+				if len(files) != 0 {
+					t.Fatal("stored another turn's text")
+				}
+				return
+			}
+			checkPredictionLog(t, logs, "parse_failed", "reason=native")
+			if len(files) != 1 {
 				t.Fatal("expected a single private failure record")
 			}
 			body, err := os.ReadFile(filepath.Join(dir, files[0].Name()))
-			var record struct {
-				Text string `json:"text"`
-				Hit  *bool  `json:"plain_text_hit"`
-			}
-			if err != nil || json.Unmarshal(body, &record) != nil || record.Text != tc.text || record.Hit == nil || *record.Hit != tc.hit {
-				t.Fatalf("expected private plain_text_hit=%t and unchanged text", tc.hit)
+			var record predictionFailure
+			if err != nil || json.Unmarshal(body, &record) != nil || record.Text != tc.text || record.PlainTextHit {
+				t.Fatal("expected the original failed sample")
 			}
 		})
 	}

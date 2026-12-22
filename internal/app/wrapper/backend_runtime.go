@@ -335,7 +335,7 @@ func (r *codexBackendRuntime) ObserveServer(line []byte) (runtimeObserveResult, 
 		}
 		if event, publish := r.observePredictionSampleLocked(event); publish {
 			if result.PredictionOutcome == "parse_failed" && event.Kind == agentproto.EventThreadPredictionResult {
-				failure = newPredictionFailure(event, result.PredictionFailedText, result.PredictionPlainTextHit)
+				failure = newPredictionFailure(event, result.PredictionFailedText)
 			}
 			events = append(events, event)
 		}

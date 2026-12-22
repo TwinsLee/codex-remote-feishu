@@ -119,6 +119,7 @@ func TestPredictionCatchUpFreezesLatestNativeTurnAndReusesResult(t *testing.T) {
 	}{
 		{name: "suggestion", output: `{"suggestion":"native suggestion"}`, suggestion: "native suggestion"},
 		{name: "empty", output: `{"suggestion":null}`},
+		{name: "plain", output: " 继续？原因呢？ ", suggestion: "继续？原因呢？"},
 		{name: "wrapped", output: "```json\n{\"suggestion\":\"继续\"}\n```", suggestion: "继续"},
 	} {
 		t.Run(item.name, func(t *testing.T) {

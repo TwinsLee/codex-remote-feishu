@@ -173,6 +173,9 @@ func (a *App) deliverFinalUIEventLocked(ctx context.Context, event eventcontract
 	err = a.sendFinalDeliveryLocked(ctx, record.ID)
 	if err == nil {
 		a.traceAssistantBlock(event)
+		if event.MarkReadOnDelivery {
+			a.markDeliveredTurnReadLocked(a.finalDeliveries.records[record.ID])
+		}
 	}
 	return err
 }

@@ -1,8 +1,8 @@
 # Relay Protocol Spec
 
 > Type: `general`
-> Updated: `2026-12-22`
-> Summary: 补充预测返回单行纯文本时的恢复规则，保持原有提示词和事件结构。
+> Updated: `2026-12-24`
+> Summary: 说明 relay 协议及 Codex 最终答复送达后的已读同步。
 
 ## 1. 文档定位
 
@@ -429,6 +429,12 @@ wrapper 只向 native `thread/shellCommand` 发送固定读取命令：POSIX 使
 - wrapper 收到后仍返回正常 `command_ack.accepted=true`
 - wrapper 不应等待新的 surface / queue 调度
 - wrapper 应在断开 relay 前完成 child 收敛，避免 daemon 误以为 stable entry 已释放
+
+### 4.9 内部通知 `thread.final.delivered`
+
+Codex wrapper 只在远程轮次内存中保留一个候选。`thread/readState/changed` 的 `firstUnread` 必须是本轮的 `turn`，且有原始 `revision`。在明确成功的 `turn/completed` 上附加可选字段 `canMarkRead=true`。缺少通知或字段时不触发，旧版组件无需额外协商。
+
+飞书私聊首次完整投递后，daemon 只向原实例发送 `thread.final.delivered`，用 `origin.surface`、`target.threadId`、`target.turnId` 确认归属。wrapper 匹配并消费候选，向 `thread/readState/update` 传入原 `expectedRevision` 与 `operation.type=read`。不读取历史、不刷新版本重试。命令接收回执不代表已读成功，原生响应由 wrapper 内部消费。再次收到状态变化、新轮次或子进程重启时旧候选失效。
 
 ## 5. Canonical Event
 

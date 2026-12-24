@@ -888,6 +888,9 @@ func (s *Service) ApplyAgentEvent(instanceID string, event agentproto.Event) (re
 			return s.filterEventsForSurfaceVisibility(events)
 		}
 		outcome := s.deriveRemoteTurnOutcome(instanceID, event, finalText, summary)
+		if event.CanMarkRead {
+			markReadOnDelivery(outcome, events)
+		}
 		events = append(events, s.completeRemoteTurn(outcome)...)
 		var planBinding *remoteTurnBinding
 		var remoteSurface *state.SurfaceConsoleRecord

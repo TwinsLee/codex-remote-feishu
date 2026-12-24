@@ -81,6 +81,7 @@ type Event struct {
 	TurnDiffSnapshot         *control.TurnDiffSnapshot
 	TurnDiffPreview          *control.TurnDiffPreview
 	FinalTurnSummary         *control.FinalTurnSummary
+	MarkReadOnDelivery       bool `json:"-"`
 	Command                  *agentproto.Command
 	QueuedPrompt             *QueuedPromptRef
 	InputDispatch            *InputDispatchRef `json:"-"`

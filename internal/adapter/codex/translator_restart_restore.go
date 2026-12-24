@@ -38,6 +38,7 @@ func (t *Translator) BuildChildRestartRestoreFrame(commandID string) ([]byte, st
 }
 
 func (t *Translator) PrepareChildRestartRestorePolicy(policy *agentproto.CodexResumePolicy) {
+	t.readCandidate = nil
 	t.childRestartRestorePolicy = agentproto.CloneCodexResumePolicy(policy)
 }
 

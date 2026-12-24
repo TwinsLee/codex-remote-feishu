@@ -5,9 +5,37 @@ import (
 
 	"github.com/kxn/codex-remote-feishu/internal/adapter/feishu"
 	previewpkg "github.com/kxn/codex-remote-feishu/internal/adapter/feishu/preview"
+	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
 	"github.com/kxn/codex-remote-feishu/internal/core/control"
 	"github.com/kxn/codex-remote-feishu/internal/core/eventcontract"
+	"github.com/kxn/codex-remote-feishu/internal/core/state"
 )
+
+// Only the first live delivery calls this. Never persist or replay the command.
+func (a *App) markDeliveredTurnReadLocked(r finalDeliveryRecord) {
+	b := r.Block
+	if a.shuttingDown || !r.complete() || r.Stopped != "" || r.LifecycleID != a.daemonLifecycleID ||
+		r.Route.ActorID == "" || r.SurfaceID != "feishu:"+r.GatewayID+":user:"+r.Route.ActorID ||
+		r.Route.ThreadID != b.ThreadID || b.ThreadID == "" || b.TurnID == "" || r.SourceMessageID == "" {
+		return
+	}
+	if wait, reason := a.finalDeliveryEligibilityLocked(r); wait || reason != "" || a.knownFeishuRecall(r.GatewayID, r.SourceMessageID) {
+		return
+	}
+	surface := a.service.Surface(r.SurfaceID)
+	inst := a.service.Instance(b.InstanceID)
+	if surface.AttachedInstanceID != b.InstanceID || surface.ProductMode != state.ProductModeNormal ||
+		surface.ActiveQueueItemID != "" || len(surface.QueuedQueueItemIDs) != 0 || surface.PendingHeadless != nil ||
+		inst == nil || !inst.Online || !inst.Managed || inst.Source != "headless" || inst.Backend != agentproto.BackendCodex || inst.ActiveTurnID != "" {
+		return
+	}
+	cmd := agentproto.Command{Kind: agentproto.CommandThreadFinalDelivered, CommandID: a.nextCommandID(),
+		Origin: agentproto.Origin{Surface: r.SurfaceID}, Target: agentproto.Target{ThreadID: b.ThreadID, TurnID: b.TurnID}}
+	a.mu.Unlock()
+	err := a.sendAgentCommand(b.InstanceID, cmd)
+	a.mu.Lock()
+	a.debugf("final delivery read notification: delivery=%s sent=%t", r.ID, err == nil)
+}
 
 type finalDeliveryPreviewFollowup struct {
 	event      eventcontract.Event

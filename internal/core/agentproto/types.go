@@ -102,6 +102,7 @@ type Event struct {
 	ThreadID             string                        `json:"threadId,omitempty"`
 	TurnID               string                        `json:"turnId,omitempty"`
 	TurnCompletionOrigin TurnCompletionOrigin          `json:"turnCompletionOrigin,omitempty"`
+	CanMarkRead          bool                          `json:"canMarkRead,omitempty"`
 	ItemID               string                        `json:"itemId,omitempty"`
 	RequestID            string                        `json:"requestId,omitempty"`
 	Status               string                        `json:"status,omitempty"`
@@ -221,6 +222,7 @@ const (
 	CommandThreadRead              CommandKind = "thread.read"
 	CommandThreadPredictionRequest CommandKind = "thread.prediction.request"
 	CommandThreadPredictionCancel  CommandKind = "thread.prediction.cancel"
+	CommandThreadFinalDelivered    CommandKind = "thread.final.delivered"
 )
 
 type InputKind string

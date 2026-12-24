@@ -37,6 +37,10 @@ func (t *Translator) ObserveServer(raw []byte) (result Result, err error) {
 		}
 		if pending, ok := t.pendingSuppressedResponse[requestID]; ok {
 			delete(t.pendingSuppressedResponse, requestID)
+			if pending.Action == "thread/readState/update" {
+				t.Debugf("read state update: thread=%s applied=%t", pending.ThreadID, message["error"] == nil && lookupString(message, "result", "readState", "revision") != "")
+				return Result{Suppress: true}, nil
+			}
 			if errMsg := jsonrpcutil.ExtractErrorMessage(message); errMsg != "" {
 				delete(t.pendingRemoteTurnByThread, pending.ThreadID)
 				t.Debugf("observe server suppressed response error: request=%s action=%s thread=%s error=%s", requestID, pending.Action, pending.ThreadID, errMsg)
@@ -478,6 +482,9 @@ func (t *Translator) ObserveServer(raw []byte) (result Result, err error) {
 		return t.observeThreadStarted(message), nil
 	case "thread/status/changed":
 		return t.observeThreadStatusChanged(message), nil
+	case "thread/readState/changed":
+		t.observeReadState(message)
+		return Result{}, nil
 	case "thread/name/updated":
 		threadID := lookupString(message, "params", "threadId")
 		threadRecord := parseThreadRecord(lookupAny(message, "params", "thread"))

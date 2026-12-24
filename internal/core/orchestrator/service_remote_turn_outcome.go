@@ -140,6 +140,30 @@ func (s *Service) deriveRemoteTurnOutcome(instanceID string, event agentproto.Ev
 	return outcome
 }
 
+// Only the live, successful user turn can authorize its own final answer.
+// Replays, synthetic summaries and review output carry no such permission.
+func markReadOnDelivery(outcome *remoteTurnOutcome, events []eventcontract.Event) {
+	if outcome == nil || outcome.Item.SourceKind != state.QueueItemSourceUser || outcome.Status != "completed" ||
+		outcome.ErrorMessage != "" || outcome.Problem != nil || outcome.InterruptRequested || outcome.FinalText == "" ||
+		outcome.CompletionOrigin != agentproto.TurnCompletionOriginRuntime {
+		return
+	}
+	var final *eventcontract.Event
+	for i := range events {
+		ev := &events[i]
+		if b := ev.Block; b != nil && b.Final {
+			if final != nil || b.InstanceID != outcome.InstanceID || b.ThreadID != outcome.ThreadID ||
+				b.TurnID != outcome.TurnID || ev.SurfaceSessionID != outcome.Surface.SurfaceSessionID {
+				return
+			}
+			final = ev
+		}
+	}
+	if final != nil {
+		final.MarkReadOnDelivery = true
+	}
+}
+
 func cloneProblem(problem *agentproto.ErrorInfo) *agentproto.ErrorInfo {
 	if problem == nil {
 		return nil

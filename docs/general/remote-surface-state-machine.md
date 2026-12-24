@@ -2,7 +2,7 @@
 
 > Type: `general`
 > Updated: `2026-12-24`
-> Summary: 说明远程会话状态、飞书投递和最终答复送达后标记 Codex 已读的条件。
+> Summary: 说明远程会话、飞书投递及后台刷新与用户消息的派发边界。
 > 1. visible 但 contract mismatch 的 workspace/session 仍然可见，不会再被 `/list`、`/use`、workspace recency、target picker 直接吞掉；
 > 2. 这些 mismatch 候选不会再假装“可直接接管”；
 > 3. detached `/use`、headless exact-thread restore、workspace attach、startup resume、`/mode` backend switch、`/claudeprofile`、`/codexprofile`、`/opencodeprofile` 现在都会统一先判定 `attach visible compatible / reuse managed compatible / restart managed incompatible / fresh-start matching headless / reject`，而不是各自维护平行 continuation；
@@ -454,7 +454,7 @@ thread 自身现在还有一层**authoritative runtime status overlay**，来源
 | --- | --- | --- |
 | `E0 Idle` | `DispatchMode=normal`，无 active，无 queued | 空闲 |
 | `E1 Queued` | `QueuedQueueItemIDs` 非空，`ActiveQueueItemID == ""` | 有待派发远端输入 |
-| `E2 Dispatching` | `ActiveQueueItemID` 指向 `dispatching` | prompt 已发给 wrapper，turn 尚未建立 |
+| `E2 Dispatching` | `ActiveQueueItemID` 指向 `dispatching` | 消息正在准备发送或已发给 wrapper，turn 尚未建立 |
 | `E3 Running` | `ActiveQueueItemID` 指向 `running` | turn 已进入执行 |
 | `E4 PausedForLocal` | `DispatchMode=paused_for_local` | 当前 surface 的远端派发被暂停；现有来源包括本地 VS Code 活动，以及 daemon 显式发起的 standalone Codex 升级或 current-thread patch 事务暂停 |
 | `E5 HandoffWait` | `DispatchMode=handoff_wait` | 本地刚结束，等待短窗口后恢复远端队列 |
@@ -466,8 +466,8 @@ thread 自身现在还有一层**authoritative runtime status overlay**，来源
    1. dispatch core 统一 owner `DispatchMode / ActiveQueueItemID / QueuedQueueItemIDs / pendingRemote / activeRemote / queue item fail-complete-promote`。
    2. recovery core 统一 owner `PendingHeadless / attach-fail-expire / prompt-dispatch-restart reattach / disconnect-degraded-timeout teardown`。
    3. 两者交界只保留显式 handshake：dispatch 在真正 `prompt.send` 前可以请求 recovery 先做 `prompt_dispatch_restart`，但 queue item 与 remote binding 的最终归属仍回到 dispatch core 收口。
-   4. 非 turn agent command（当前包括 `/model` 打开时触发的后台 `model.list`）不会调用 `BindPendingRemoteCommand`，也不会建立 `pendingRemote` 或进入 steer trace；其 response 只更新对应能力缓存，不参与 `E2/E3` 执行态。
-2. `E2 Dispatching` 当前只表示“本地 active queue item 已派发，真实 remote turn 还没完成建联”；它并不自动等价于“已有 live turn”。
+   4. 后台的 `threads.refresh`、`model.list` 和建议请求、取消命令不调用 `BindPendingRemoteCommand`，不占用或覆盖用户消息的命令编号，也不进入 steer trace。
+2. `E2 Dispatching` 包括等待飞书添加输入反应的阶段。此时 `pendingRemote.CommandID` 可以为空，待实际派发 `prompt.send` 时再绑定。处理发送失败时，只有命令编号和当前队列项都与待派发记录匹配，才能将该项判为失败。
 3. 从 `E1 Queued` 被前序 turn 完成、显式 resume、watchdog resume 或 instance reconnect 等非本次 enqueue 入口推进到 `E2 Dispatching` 时，若 queue item `SourceKind=user` 且有原消息 reply anchor，会追加 `TimelineTextQueuedMessageStarted` 回复原消息；同一次 enqueue 立即 dispatch、AutoWhip / AutoContinue 等内部来源不触发这条可见提示。
 4. 对 Claude backend，pre-start remote turn 的 stage-0 关联键当前先用 dispatch `CommandID`，再回退 `Initiator.SurfaceSessionID` 与 thread 信息；Claude translator 也会把 remote-surface initiator 显式带进 turn lifecycle。即使某些早期事件仍带 blank initiator，daemon 也会先把它视为 unknown，再通过 `CommandID` 命中 pending turn 并提升成真实 turn lifecycle；因此 backend/runtime 的早失败与 `start_new` 首条消息都不会再把 surface 永久卡在 `dispatching`。
 4.1. Feishu MCP 发送类工具和 Drive comments 工具当前也消费这套 remote turn 绑定：wrapper 发布 MCP URL 时只附带 caller instance id，daemon 在 tool call 时先按该 instance 查询 `activeRemote`，再查询 `pendingRemote`，并把产物或评论读取上下文绑定到命中的 `SurfaceSessionID`。工具参数里的 legacy `surface_session_id` 不参与路由；如果 caller instance 当前没有 active/pending remote turn，工具会 fail closed，不回退到 workspace surface context。
@@ -2065,6 +2065,8 @@ retained-offline overlay 额外规则：
 3. `/help` 这类静态目录卡、apply 终态、request prompt 终态，以及 bare `/upgrade` / `/debug` 的状态卡与 upgrade 重启后结果 notice 等仍然沿用 append-only 消息语义，不在这轮同步回包范围内；当前例外是 `/upgrade latest` 一旦进入 daemon owner-card 流，会在同一张升级卡上继续 patch 到 confirm/running/restarting。
 
 ## 8. 当前死状态审计结论
+
+恢复会话时，刷新列表可以与第一条消息交错执行。无论刷新在消息发出前还是发出后到达，刷新成功或发送失败都不影响本轮归属，前一轮结束后下一条消息照常派发一次。见 `TestThreadRefreshKeepsPendingPrompt`。
 
 桌面已读同步不建立待处理任务、卡片或输入限制。未读状态失效、新一轮开始或子进程重启即放弃旧候选，更新失败不重发答复，不改变队列、选择、建议生成或恢复行为。见 `TestFinalDeliveryReadState`。
 

@@ -260,6 +260,11 @@ func (s *Service) HandleCommandDispatchFailure(surfaceID, commandID string, err 
 	if surface == nil || surface.ActiveQueueItemID == "" {
 		return nil
 	}
+	// A background refresh can fail while the prompt is still being sent.
+	binding := s.pendingRemoteBindingByCommandForInstance(surface.AttachedInstanceID, commandID)
+	if binding == nil || binding.QueueItemID != surface.ActiveQueueItemID {
+		return nil
+	}
 	item := surface.QueueItems[surface.ActiveQueueItemID]
 	if item == nil || item.Status != state.QueueItemDispatching {
 		return nil

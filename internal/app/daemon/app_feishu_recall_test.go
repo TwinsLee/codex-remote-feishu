@@ -9,6 +9,7 @@ import (
 	"github.com/kxn/codex-remote-feishu/internal/adapter/feishu"
 	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
 	"github.com/kxn/codex-remote-feishu/internal/core/control"
+	"github.com/kxn/codex-remote-feishu/internal/core/eventcontract"
 	"github.com/kxn/codex-remote-feishu/internal/core/state"
 )
 
@@ -59,6 +60,78 @@ func recallTestApp(t *testing.T) (*App, *recallGateway, *[]agentproto.Command) {
 
 func recallText(a *App, id string) {
 	a.HandleAction(context.Background(), control.Action{Kind: control.ActionTextMessage, SurfaceSessionID: recallSurface, GatewayID: "app-1", ChatID: "oc_test", ActorUserID: "user", MessageID: id, Text: "same text"})
+}
+
+func TestThreadRefreshKeepsPendingPrompt(t *testing.T) {
+	for _, tc := range []struct {
+		name                   string
+		afterSend, failRefresh bool
+	}{
+		{"during_typing", false, false},
+		{"after_send", true, false},
+		{"failed_during_typing", false, true},
+		{"failed_after_send", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, g, sent := recallTestApp(t)
+			ctx := context.Background()
+			send := a.sendAgentCommand
+			a.sendAgentCommand = func(id string, cmd agentproto.Command) error {
+				err := send(id, cmd)
+				if tc.failRefresh && cmd.Kind == agentproto.CommandThreadsRefresh {
+					return fmt.Errorf("refresh unavailable")
+				}
+				return err
+			}
+			refresh := func() {
+				a.handleUIEvents(ctx, []eventcontract.Event{{
+					Kind: eventcontract.KindAgentCommand, SurfaceSessionID: recallSurface,
+					Command: &agentproto.Command{Kind: agentproto.CommandThreadsRefresh, Origin: agentproto.Origin{Surface: recallSurface}},
+				}})
+			}
+			// The daemon releases its lock while adding the typing
+			// reaction. A startup refresh can arrive before the prompt is sent.
+			g.onAdd = func(op feishu.Operation) {
+				if !tc.afterSend && op.MessageID == "om_first" && op.EmojiType == "THINKING" {
+					refresh()
+				}
+			}
+			recallText(a, "om_first")
+			if tc.afterSend {
+				refresh()
+			}
+			if len(*sent) != 2 {
+				t.Fatalf("expected one refresh and one prompt, got %d commands", len(*sent))
+			}
+			prompt, list := (*sent)[0], (*sent)[1]
+			if !tc.afterSend {
+				prompt, list = list, prompt
+			}
+			if list.Kind != agentproto.CommandThreadsRefresh || prompt.Kind != agentproto.CommandPromptSend ||
+				prompt.Origin.MessageID != "om_first" || prompt.Target.ThreadID != "thread-1" || prompt.CommandID == list.CommandID {
+				t.Fatalf("unexpected commands: %s and %s for %s", list.Kind, prompt.Kind, prompt.Origin.MessageID)
+			}
+			if !tc.failRefresh {
+				a.onCommandAck(ctx, "inst-1", agentproto.CommandAck{CommandID: list.CommandID, Accepted: true})
+			}
+			pending := a.service.PendingRemoteTurns()
+			if len(pending) != 1 || pending[0].CommandID != prompt.CommandID || pending[0].SourceMessageID != "om_first" {
+				t.Fatalf("refresh took ownership of the prompt: %+v", pending)
+			}
+			recallText(a, "om_next")
+			if len(*sent) != 2 {
+				t.Fatal("next message bypassed the pending prompt")
+			}
+			origin := agentproto.Initiator{Kind: agentproto.InitiatorRemoteSurface, SurfaceSessionID: recallSurface}
+			a.onEvents(ctx, "inst-1", []agentproto.Event{
+				{Kind: agentproto.EventTurnStarted, ThreadID: "thread-1", TurnID: "turn-1", Initiator: origin},
+				{Kind: agentproto.EventTurnCompleted, ThreadID: "thread-1", TurnID: "turn-1", Initiator: origin, Status: "completed"},
+			})
+			if len(*sent) != 3 || (*sent)[2].Kind != agentproto.CommandPromptSend || (*sent)[2].Origin.MessageID != "om_next" {
+				t.Fatal("queued follow-up did not dispatch exactly once")
+			}
+		})
+	}
 }
 
 func TestRecallBeforePromptDoesNotSendOrBlockNext(t *testing.T) {

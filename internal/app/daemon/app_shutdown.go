@@ -13,6 +13,7 @@ import (
 	"github.com/kxn/codex-remote-feishu/internal/core/eventcontract"
 	"github.com/kxn/codex-remote-feishu/internal/core/orchestrator"
 	"github.com/kxn/codex-remote-feishu/internal/core/state"
+	relayruntime "github.com/kxn/codex-remote-feishu/internal/runtime"
 	"github.com/kxn/codex-remote-feishu/internal/shutdownctx"
 )
 
@@ -22,8 +23,9 @@ const daemonShutdownNoticeText = "服务正在关闭，当前飞书窗口会暂�
 const defaultShutdownGracePeriod = 4 * time.Second
 
 type relayShutdownTarget struct {
-	InstanceID string
-	PID        int
+	InstanceID   string
+	ConnectionID uint64
+	PID          int
 }
 
 type relayShutdownObservedInstance struct {
@@ -222,12 +224,15 @@ func (a *App) shutdownRelayInstancesWithTimeout(drainTimeout, poll time.Duration
 
 	var errs []error
 	for _, target := range targets {
+		if a.currentRelayConnection(target.InstanceID) != target.ConnectionID {
+			continue
+		}
 		command := agentproto.Command{
 			CommandID: a.nextCommandID(),
 			Kind:      agentproto.CommandProcessExit,
 		}
 		if err := a.sendAgentCommand(target.InstanceID, command); err != nil {
-			if a.currentRelayConnection(target.InstanceID) == 0 {
+			if a.currentRelayConnection(target.InstanceID) != target.ConnectionID {
 				continue
 			}
 			log.Printf("daemon shutdown: relay exit command failed: instance=%s pid=%d err=%v", target.InstanceID, target.PID, err)
@@ -252,17 +257,25 @@ func (a *App) shutdownRelayInstancesWithTimeout(drainTimeout, poll time.Duration
 	}
 
 	for _, target := range remaining {
+		// Another wrapper may have disconnected while an earlier PID was reaped.
+		if a.currentRelayConnection(target.InstanceID) != target.ConnectionID {
+			handled[target.InstanceID] = struct{}{}
+			continue
+		}
 		if target.PID <= 0 {
 			log.Printf("daemon shutdown: wrapper exit timed out with unknown pid: instance=%s", target.InstanceID)
 			continue
 		}
+		// TerminateProcess also succeeds for an already exited process.
+		// Always run cleanup so that exited children can still be reaped.
+		alive := relayruntime.ProcessAlive(target.PID)
 		if err := a.stopProcess(target.PID, a.shutdownForceKillGrace); err != nil {
 			log.Printf("daemon shutdown: force stop wrapper failed: instance=%s pid=%d err=%v", target.InstanceID, target.PID, err)
 			errs = append(errs, fmt.Errorf("force stop %s (pid %d): %w", target.InstanceID, target.PID, err))
 			continue
 		}
 		handled[target.InstanceID] = struct{}{}
-		log.Printf("daemon shutdown: force-stopped wrapper after timeout: instance=%s pid=%d", target.InstanceID, target.PID)
+		log.Printf("daemon shutdown: wrapper disconnect timed out, cleanup complete: instance=%s pid=%d alive_before_cleanup=%t", target.InstanceID, target.PID, alive)
 	}
 
 	return handled, errors.Join(errs...)
@@ -284,8 +297,9 @@ func (a *App) collectRelayShutdownTargets() []relayShutdownTarget {
 			continue
 		}
 		target := relayShutdownTarget{
-			InstanceID: strings.TrimSpace(instanceID),
-			PID:        connection.PID,
+			InstanceID:   strings.TrimSpace(instanceID),
+			ConnectionID: connection.CurrentConnectionID,
+			PID:          connection.PID,
 		}
 		if observed.PID > 0 {
 			target.PID = observed.PID
@@ -384,7 +398,7 @@ func (a *App) finishShutdown(errs ...error) error {
 func (a *App) remainingRelayShutdownTargets(targets []relayShutdownTarget) []relayShutdownTarget {
 	remaining := make([]relayShutdownTarget, 0, len(targets))
 	for _, target := range targets {
-		if a.currentRelayConnection(target.InstanceID) == 0 {
+		if a.currentRelayConnection(target.InstanceID) != target.ConnectionID {
 			continue
 		}
 		remaining = append(remaining, target)

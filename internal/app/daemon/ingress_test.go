@@ -448,6 +448,11 @@ func TestIngressPumpRejectsDataWhenInstanceQueueFull(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("expected hello to bypass full queue, got %v", err)
 	}
+	if err := pump.Enqueue(ingressWorkItem{
+		instanceID: "inst-a", connectionID: 2, kind: ingressWorkDisconnect,
+	}); err != nil {
+		t.Fatalf("expected disconnect to bypass full queue, got %v", err)
+	}
 }
 
 func TestAppStopIngressPumpWaitsForRunner(t *testing.T) {

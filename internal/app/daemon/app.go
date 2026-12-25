@@ -463,7 +463,9 @@ func (a *App) Run(ctx context.Context) error {
 	go a.runManagedCodexUpdates(managedUpdateCtx)
 	a.ensureCodexRuntimeCapability(ctx)
 	a.ensureCodexNativeConnectionEvidence(ctx)
-	a.startIngressPump(ctx, errCh)
+	// Run cancellation starts shutdown. Keep processing disconnects until
+	// the relay drain finishes and stopIngressPump explicitly stops the pump.
+	a.startIngressPump(context.WithoutCancel(ctx), errCh)
 	a.requestCodexOAuthProbe(ctx, false)
 
 	go func() {

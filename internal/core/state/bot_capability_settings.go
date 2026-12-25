@@ -89,6 +89,11 @@ func BackendAcceptsFeishuPromptOverrides(backend agentproto.Backend) bool {
 
 func NormalizePromptOverrideForBackend(backend agentproto.Backend, record ModelConfigRecord) ModelConfigRecord {
 	record = NormalizeModelConfigRecord(record)
+	// A session can change backend without clearing its access selection.
+	// Never let an unsupported reviewer fall through to the full-access default.
+	if record.AccessMode == agentproto.AccessModeAutoReview && agentproto.NormalizeBackend(backend) != agentproto.BackendCodex {
+		record.AccessMode = agentproto.AccessModeConfirm
+	}
 	if agentproto.NormalizeBackend(backend) == agentproto.BackendOpenCode {
 		return ModelConfigRecord{
 			ReasoningEffort: NormalizeOpenCodeReasoningEffort(record.ReasoningEffort),

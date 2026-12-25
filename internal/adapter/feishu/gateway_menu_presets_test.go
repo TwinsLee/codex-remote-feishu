@@ -56,6 +56,8 @@ func TestMenuActionAccessPresets(t *testing.T) {
 		"accessfull":     "/access full",
 		"access_full":    "/access full",
 		"accessFull":     "/access full",
+		"access_auto":    "/access auto",
+		"accessAuto":     "/access auto",
 		"accessconfirm":  "/access confirm",
 		"access_confirm": "/access confirm",
 		"accessConfirm":  "/access confirm",

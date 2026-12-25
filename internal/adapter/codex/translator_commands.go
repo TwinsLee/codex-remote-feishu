@@ -402,6 +402,11 @@ func (t *Translator) translatePromptSendResumeOrDirect(command agentproto.Comman
 			"cwd":      pathcanon.Native(choose(command.Target.CWD, t.knownThreadCWD[command.Target.ThreadID])),
 		}
 		applyCodexResumePolicyToThreadParams(params, command.CodexResume)
+		// Keep an ordinary resume from granting full access before the actual turn.
+		switch agentproto.NormalizeAccessMode(command.Overrides.AccessMode) {
+		case agentproto.AccessModeConfirm, agentproto.AccessModeAutoReview:
+			applyCodexAccess(params, command.Overrides.AccessMode, false)
+		}
 		t.recordCodexPolicyForThread(command.Target.ThreadID, command.CodexResume)
 		payload := map[string]any{
 			"id":     requestID,
@@ -573,16 +578,19 @@ func (t *Translator) directCompactStart(command agentproto.Command) ([]byte, str
 }
 
 func (t *Translator) selectTurnTemplate(threadID string, newThread bool) map[string]any {
+	var fallback map[string]any
 	switch {
 	case newThread && len(t.newThreadTurnTemplate) > 0:
-		return xutil.CloneMap(t.newThreadTurnTemplate)
-	case len(t.turnStartByThread[threadID]) > 0:
+		fallback = t.newThreadTurnTemplate
+	case !newThread && len(t.turnStartByThread[threadID]) > 0:
 		return xutil.CloneMap(t.turnStartByThread[threadID])
-	case len(t.latestTurnStartTemplate) > 0:
-		return xutil.CloneMap(t.latestTurnStartTemplate)
 	default:
-		return map[string]any{}
+		fallback = t.latestTurnStartTemplate
 	}
+	// A local turn's reviewer only belongs to its original thread.
+	template := xutil.CloneMap(fallback)
+	delete(template, "approvalsReviewer")
+	return template
 }
 
 func (t *Translator) buildInputs(inputs []agentproto.Input) []map[string]any {

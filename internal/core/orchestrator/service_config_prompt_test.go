@@ -319,6 +319,16 @@ func TestAccessCommandUpdatesSnapshotAndQueueFreeze(t *testing.T) {
 	if item.FrozenOverride.AccessMode != agentproto.AccessModeConfirm {
 		t.Fatalf("expected queued item to freeze access override, got %#v", item.FrozenOverride)
 	}
+	svc.ApplySurfaceAction(control.Action{Kind: control.ActionAccessCommand, SurfaceSessionID: "surface-1", Text: "/access auto"})
+	next := svc.resolveFrozenPromptOverride(svc.root.Instances["inst-1"], surface, "thread-1", "/data/dl/droid", state.ModelConfigRecord{})
+	if next.AccessMode != agentproto.AccessModeAutoReview || item.FrozenOverride.AccessMode != agentproto.AccessModeConfirm {
+		t.Fatalf("switch must only affect new messages: queued=%q next=%q", item.FrozenOverride.AccessMode, next.AccessMode)
+	}
+	svc.ApplyAgentEvent("inst-1", agentproto.Event{Kind: agentproto.EventThreadSettingsUpdated, ThreadID: "thread-1", AccessMode: agentproto.AccessModeAutoReview, ThreadSettings: &agentproto.ThreadSettingsUpdate{ThreadID: "thread-1", ApprovalPolicy: "on-request", Sandbox: "workspaceWrite"}})
+	if got := svc.SurfaceSnapshot("surface-1").NextPrompt.ObservedThreadAccessMode; got != agentproto.AccessModeAutoReview {
+		t.Fatalf("observed access=%q", got)
+	}
+
 }
 
 func TestAutoWhipCommandUpdatesSnapshotWithoutAttach(t *testing.T) {

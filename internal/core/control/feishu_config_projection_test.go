@@ -77,12 +77,12 @@ func TestAccessConfigPageSeparatesRestoringDefaultsFromPermissionModes(t *testin
 	}
 	page := BuildFeishuCommandConfigPageView(view)
 	if len(page.Sections) != 1 || page.Sections[0].Title != "权限档位" ||
-		len(page.Sections[0].Entries) != 1 || len(page.Sections[0].Entries[0].Buttons) != 2 {
-		t.Fatalf("expected only two permission modes with no override, got %#v", page.Sections)
+		len(page.Sections[0].Entries) != 1 || len(page.Sections[0].Entries[0].Buttons) != 3 {
+		t.Fatalf("expected three permission modes with no override, got %#v", page.Sections)
 	}
 	modes := page.Sections[0].Entries[0].Buttons
-	if modes[0].CommandText != "/access full" || modes[1].CommandText != "/access confirm" {
-		t.Fatalf("expected full and confirm controls, got %#v", modes)
+	if modes[0].CommandText != "/access full" || modes[1].CommandText != "/access confirm" || modes[2].CommandText != "/access auto" {
+		t.Fatalf("expected full, confirm and auto controls, got %#v", modes)
 	}
 	if text := configPageSummaryText(page); !strings.Contains(text, "下条消息\nfull_access") ||
 		!strings.Contains(text, "飞书覆盖\n无") {
@@ -113,4 +113,23 @@ func configPageSummaryText(page FeishuPageView) string {
 		parts = append(parts, section.Lines...)
 	}
 	return strings.Join(parts, "\n")
+}
+
+func TestCodexAutoReviewOptionAndBackendBoundary(t *testing.T) {
+	view := FeishuCatalogConfigView{CommandID: FeishuCommandAccess, CatalogBackend: agentproto.BackendCodex, OverrideValue: agentproto.AccessModeAutoReview, EffectiveValue: agentproto.AccessModeAutoReview}
+	page := BuildFeishuCommandConfigPageView(view)
+	buttons := page.Sections[0].Entries[0].Buttons
+	if len(buttons) != 3 || buttons[1].Label != "人工审批" || buttons[1].Disabled || !buttons[2].Disabled || buttons[2].Label != "自动审核（当前）" || buttons[2].CommandText != "/access auto" {
+		t.Fatalf("wrong options: %#v", buttons)
+	}
+	if len(page.Sections) != 2 || page.Sections[1].Entries[0].Buttons[0].CommandText != "/access clear" || !strings.Contains(configPageSummaryText(page), "自动审核（auto）") {
+		t.Fatalf("bad access page: %#v", page)
+	}
+	for _, backend := range []agentproto.Backend{agentproto.BackendClaude, agentproto.BackendOpenCode} {
+		other := BuildFeishuCommandConfigPageView(FeishuCatalogConfigView{CommandID: FeishuCommandAccess, CatalogBackend: backend})
+		modes := other.Sections[0].Entries[0].Buttons
+		if len(modes) != 2 || modes[1].Label != "需要时确认" || strings.Contains(configPageSummaryText(other), "自动审核") {
+			t.Fatalf("Codex option leaked to %s: %#v", backend, other)
+		}
+	}
 }

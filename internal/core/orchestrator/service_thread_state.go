@@ -125,6 +125,9 @@ func (s *Service) applyThreadSettingsUpdate(instanceID string, event agentproto.
 		}
 	}
 	thread.ThreadSettings = update
+	if mode := agentproto.NormalizeAccessMode(event.AccessMode); mode != "" && state.EffectiveInstanceBackend(inst) == agentproto.BackendCodex {
+		thread.ObservedAccessMode = mode
+	}
 	if strings.TrimSpace(event.PlanMode) != "" {
 		applyObservedPlanMode(thread, event.PlanMode)
 	}

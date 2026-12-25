@@ -875,13 +875,18 @@ func (s *Service) handleAccessCommand(surface *state.SurfaceConsoleRecord, actio
 	if len(parts) <= 1 {
 		return s.openConfigCommandPageForAction(surface, action)
 	}
-	if s.surfaceBackend(surface) == agentproto.BackendOpenCode {
+	backend := s.surfaceBackend(surface)
+	if backend == agentproto.BackendOpenCode {
 		return s.handleOpenCodeAccessCommand(surface, action, parts)
+	}
+	usage := "可用命令为 `/access full`、`/access confirm` 和 `/access clear`。"
+	if backend == agentproto.BackendCodex {
+		usage = "用 `/access full` 完全访问、`/access confirm` 人工审批、`/access auto` 自动审核，或用 `/access clear` 恢复默认权限。"
 	}
 	if len(parts) != 2 {
 		return s.inlineCommandCardEvents(surface, action, control.FeishuCatalogConfigView{
 			StatusKind:       "error",
-			StatusText:       "用法：`/access` 查看当前配置；`/access full`；`/access confirm`；`/access clear`。",
+			StatusText:       usage,
 			FormDefaultValue: actionCommandArgumentText(action),
 		})
 	}
@@ -897,10 +902,10 @@ func (s *Service) handleAccessCommand(surface *state.SurfaceConsoleRecord, actio
 		})
 	}
 	mode := agentproto.NormalizeAccessMode(parts[1])
-	if mode == "" {
+	if mode == "" || (mode == agentproto.AccessModeAutoReview && backend != agentproto.BackendCodex) {
 		return s.inlineCommandCardEvents(surface, action, control.FeishuCatalogConfigView{
 			StatusKind:       "error",
-			StatusText:       "执行权限建议使用 `full` 或 `confirm`。",
+			StatusText:       usage,
 			FormDefaultValue: actionCommandArgumentText(action),
 		})
 	}
@@ -908,10 +913,21 @@ func (s *Service) handleAccessCommand(surface *state.SurfaceConsoleRecord, actio
 		override.AccessMode = mode
 	})
 	s.persistCurrentClaudeWorkspaceProfileSnapshot(surface)
+	msg := "已更新当前会话的执行权限模式。"
+	if backend == agentproto.BackendCodex {
+		switch mode {
+		case agentproto.AccessModeAutoReview:
+			msg = "后续消息使用自动审核。Codex 可直接批准或拒绝权限请求。"
+		case agentproto.AccessModeConfirm:
+			msg = "后续消息使用人工审批。需要审批时由你确认。"
+		case agentproto.AccessModeFullAccess:
+			msg = "后续消息使用完全访问。"
+		}
+	}
 	return s.surfaceSettingFeedbackEvents(surface, action, surfaceSettingFeedback{
 		NoticeCode:     "surface_access_updated",
-		NoticeText:     "已更新当前会话的执行权限模式。",
-		CardStatusText: "已更新当前会话的执行权限模式。",
+		NoticeText:     msg,
+		CardStatusText: msg,
 	})
 }
 

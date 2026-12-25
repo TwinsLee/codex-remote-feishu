@@ -1,8 +1,8 @@
 # Feishu 卡片 UI 状态机
 
 > Type: `general`
-> Updated: `2026-12-21`
-> Summary: “用户补充”显示正文和所附文件名，隐藏给模型的文件说明和本地路径。
+> Updated: `2026-12-25`
+> Summary: 说明飞书卡片状态、按钮回调、权限选择和旧卡片的处理规则。
 
 ## 1. 文档定位
 
@@ -507,7 +507,9 @@ MCP request 卡片当前新增的可视语义：
 - bare `/autowhip`
 - bare `/autocontinue`
 - bare `/reasoning`
-- bare `/access`。权限档位区显示「完全访问」和「需要时确认」。有飞书权限覆盖时，另一区显示「恢复默认权限」，按钮仍派发 `/access clear`。执行后「下条消息」显示恢复后的有效权限，「飞书覆盖」显示「无」。
+- `/access` 的 Codex 权限卡显示「完全访问」「人工审批」「自动审核」。三个按钮复用 `page_action` 和 `surface.command.access`，参数分别为 `full`、`confirm`、`auto`。自动审核由 Codex 决定是否批准，拒绝后不保证转人工。Claude 与 OpenCode 仍显示原有两档。
+  - 有飞书权限覆盖时，另一区显示「恢复默认权限」，派发 `/access clear`。执行后「下条消息」显示恢复后的有效权限，「飞书覆盖」显示「无」。恢复默认可能回到完全访问。
+  - 当前有效卡片应用成功后原位显示结果，移除操作按钮，提示重新发送 `/access` 可再次调整。沿用原有卡片归属和 `daemon_lifecycle_id` 校验，旧卡不能改变权限。
 - bare `/plan`
 - bare `/model`
 - bare `/verbose`
@@ -547,7 +549,7 @@ MCP request 卡片当前新增的可视语义：
   - `claude` 的 `send_settings` 分组当前保留 `/mode`、`/reasoning`、`/access`、`/plan`、`/verbose`、`/claudeprofile`
   - `opencode` 的 `send_settings` 分组当前保留 `/mode`、`/reasoning`、`/access`、`/plan`、`/verbose`、`/opencodeprofile`；`/model` 继续 hidden + reject
   - detached 合法私聊的参数卡与带参数 apply 共享 backend-aware gate：Codex `/model`、`/reasoning`、`/access`，Claude `/reasoning`、`/access`，OpenCode `/access` 不要求 attached instance；Codex 无 catalog 时展示手动输入降级，OpenCode `/reasoning` 在没有当前 ACP `effort` 证据时仍显示 attachment-required 状态。VS Code、非 Feishu surface 和群聊不进入这条放行路径
-  - Feishu 群聊 context 下，`send_settings` 会隐藏 `/mode`、provider/profile、`/model`、`/reasoning`、`/access`、`/plan` 这些 bot 能力设置，只保留 `/verbose` 等 surface/context 设置；同一卡片回调若仍尝试执行这些设置，会原卡显示私聊修改提示
+  - 飞书群聊沿用机器人级设置的可见性限制。`/access` 和 `/plan` 为会话级设置，只改变当前窗口。
   - `codex` 的 `common_tools` 分组当前可见 `/autowhip`、`/history`、`/cron`、`/sendfile`，并在 Feishu 群聊 context 下额外展示状态化 `/primary` 与 `/coworkers`
   - `claude` 的 `common_tools` 分组当前显示 `/history` 与 `/sendfile`，并在 Feishu 群聊 context 下额外展示状态化 `/primary` 与 `/coworkers`
   - `/primary` 的状态化按钮由 `CatalogContext.SurfaceScopeKind`、`PrimaryBotState` 与 `PrimaryPermissionState` 投影生成，仍携带统一 catalog provenance；单聊菜单通过 display policy 隐藏，不在 projector 或 daemon 里维护第二套餐单入口

@@ -11,7 +11,7 @@ type Translator struct {
 	adapterkit.TranslatorBase
 	instanceID                 string
 	currentThreadID            string
-	readCandidate              *turnReadCandidate
+	readSync                   turnReadSync
 	activeTurnByThread         map[string]string
 	knownThreadCWD             map[string]string
 	observedThreads            map[string]codexObservedThread

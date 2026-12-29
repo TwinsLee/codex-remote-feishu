@@ -2,7 +2,7 @@
 
 > Type: `general`
 > Updated: `2026-12-29`
-> Summary: 说明如何核对子代理归属，保留主会话最终答复送达后的已读同步。
+> Summary: 按主会话原始未读版本和飞书完整回执同步已读，允许后续输入与前一轮送达交错。
 
 ## 1. 文档定位
 
@@ -432,11 +432,11 @@ wrapper 只向 native `thread/shellCommand` 发送固定读取命令：POSIX 使
 
 ### 4.9 内部通知 `thread.final.delivered`
 
-Codex wrapper 只在远程轮次内存中保留一个候选。`thread/readState/changed` 的 `firstUnread` 必须是本轮的 `turn`，且有原始 `revision`。在明确成功的 `turn/completed` 上附加可选字段 `canMarkRead=true`。缺少通知或字段时不触发，旧版组件无需额外协商。
+Codex wrapper 在内存中区分正在执行的远程轮次和已完成、等待投递回执的轮次。收到 `thread/readState/changed` 时，核对 `threadId`、`firstUnread.type=turn` 和 `firstUnread.turnId`，只记录该轮原始 `revision`。轮次明确成功且版本仍有效时，在 `turn/completed` 附加可选的 `canMarkRead=true`。缺少通知或字段时不触发。
 
-只在已读同步中排除确认属于本轮的子代理活动。主会话本轮的 `subAgentActivity`（`started` 或 `interacted`）先给出不同的 `agentThreadId`。该会话的 `turn/started` 必须带有指向主轮次的 `rootTurnId`，且发起方为 `unknown`。此后子会话的未读变化不影响主会话，`turn/completed` 还要匹配已观察到的子轮次、根轮次和发起方。归属信息只在本轮内存中保留，不向子会话发送已读命令，也不屏蔽事件。
+同一入口和会话的下一轮启动，不影响上一轮等待回执。子代理等其他线程的执行事件和未读通知不参与主会话的已读判定。无需识别子代理亲缘关系。主会话未读状态变化、桌面接管、入口或会话切换、同一会话出现来源不明的轮次、子进程重启，均会令旧记录失效。
 
-飞书私聊首次完整投递后，daemon 只向原实例发送 `thread.final.delivered`，用 `origin.surface`、`target.threadId`、`target.turnId` 确认归属。wrapper 匹配并消费候选，向 `thread/readState/update` 传入原 `expectedRevision` 与 `operation.type=read`。不读取历史、不刷新版本重试。命令接收回执不代表已读成功，原生响应由 wrapper 内部消费。除上述子代理活动外，再次收到状态变化、新轮次或子进程重启时旧候选失效。
+飞书私聊首次完整投递后，daemon 向原实例发送 `thread.final.delivered`。wrapper 按 `origin.surface`、`target.threadId`、`target.turnId` 匹配并消费等待中的记录，向 `thread/readState/update` 传入原 `expectedRevision` 与 `operation.type=read`。不读取历史，不刷新版本重试。命令接收回执不代表已读成功，原生响应由 wrapper 内部消费。
 
 ## 5. Canonical Event
 

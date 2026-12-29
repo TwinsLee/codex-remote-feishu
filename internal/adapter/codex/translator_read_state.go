@@ -7,80 +7,82 @@ import (
 	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
 )
 
-// Codex publishes the unread position before turn/completed. Keep only that
-// live revision: a later snapshot can include a newer result at the same position.
+// The next prompt can start while the previous answer is in flight. Keep
+// the completed turn's original revision separate until delivery or a change
+// to this thread's read state. Neither slot is persisted or replayed.
+type turnReadSync struct {
+	active, awaitingDelivery *turnReadCandidate
+}
+
 type turnReadCandidate struct {
 	thread, turn, surface, revision string
-	completed                       bool
-	// Only correlation IDs for this turn. Children never get read candidates.
-	subagents map[string]string // announced thread -> observed child turn
 }
 
-func (c *turnReadCandidate) observeSubagent(thread, turn string, item map[string]any) {
-	if c == nil || c.completed || item["type"] != "subAgentActivity" ||
-		(item["kind"] != "started" && item["kind"] != "interacted") {
+func (s *turnReadSync) start(thread, turn string, initiator agentproto.Initiator) {
+	if initiator.Kind == agentproto.InitiatorRemoteSurface && thread != "" && turn != "" && initiator.SurfaceSessionID != "" {
+		if prev := s.awaitingDelivery; prev != nil && (prev.thread != thread || prev.surface != initiator.SurfaceSessionID) {
+			s.awaitingDelivery = nil
+		}
+		s.active = &turnReadCandidate{thread: thread, turn: turn, surface: initiator.SurfaceSessionID}
 		return
 	}
-	if thread != c.thread || turn != c.turn {
-		return
-	}
-	child, _ := item["agentThreadId"].(string)
-	if strings.TrimSpace(child) == "" || child == thread {
-		return
-	}
-	if c.subagents == nil {
-		c.subagents = make(map[string]string)
-	}
-	if _, known := c.subagents[child]; !known {
-		c.subagents[child] = ""
+	// A local takeover or an unattributed turn on the same thread breaks
+	// ownership. Other threads need no special handling for child activity.
+	if initiator.Kind == agentproto.InitiatorLocalUI ||
+		(s.active != nil && s.active.thread == thread) ||
+		(s.awaitingDelivery != nil && s.awaitingDelivery.thread == thread) {
+		*s = turnReadSync{}
 	}
 }
 
-// A shared root alone can also mean delegated work in another user thread.
-// Require the parent's announcement AND a matching root. Never mask new
-// local/remote input, or a completion for a different turn.
-func (c *turnReadCandidate) subagentTurn(thread, turn string, initiator agentproto.Initiator, message map[string]any) bool {
-	if c == nil || initiator.Kind != agentproto.InitiatorUnknown || turn == "" || turn == c.turn {
-		return false
-	}
-	observed, announced := c.subagents[thread]
-	if !announced || lookupString(message, "params", "turn", "rootTurnId") != c.turn {
-		return false
-	}
-	if message["method"] == "turn/started" {
-		c.subagents[thread] = turn
-		return true
-	}
-	return observed == turn
-}
-
-func (t *Translator) observeReadState(message map[string]any) {
-	c := t.readCandidate
-	if c == nil {
-		return
-	}
+func (s *turnReadSync) observe(message map[string]any) {
 	thread := lookupString(message, "params", "threadId")
-	if c.subagents[thread] != "" {
-		return
-	}
 	state := lookupMap(message, "params", "readState")
 	revision := lookupString(state, "revision")
-	if c.revision != "" || thread != c.thread ||
-		lookupString(state, "firstUnread", "type") != "turn" ||
-		lookupString(state, "firstUnread", "turnId") != c.turn || strings.TrimSpace(revision) == "" {
-		t.readCandidate = nil
+	var turn string
+	if lookupString(state, "firstUnread", "type") == "turn" {
+		turn = lookupString(state, "firstUnread", "turnId")
+	}
+	if prev := s.awaitingDelivery; prev != nil && prev.thread == thread && (prev.turn != turn || prev.revision != revision) {
+		s.awaitingDelivery = nil
+	}
+	c := s.active
+	if c == nil || c.thread != thread {
+		return
+	}
+	// Before publication we may see the previous turn's read confirmation.
+	if c.revision == "" && turn != c.turn {
+		return
+	}
+	// A duplicate is harmless. Never adopt a later revision, even if its
+	// firstUnread still points to this turn.
+	if turn != c.turn || strings.TrimSpace(revision) == "" || (c.revision != "" && c.revision != revision) {
+		s.active = nil
 		return
 	}
 	c.revision = revision
 }
 
+func (s *turnReadSync) finish(thread, turn string, initiator agentproto.Initiator, success bool) bool {
+	c := s.active
+	if c == nil || c.thread != thread || c.turn != turn {
+		return false
+	}
+	s.active = nil
+	if !success || c.revision == "" || initiator.Kind != agentproto.InitiatorRemoteSurface || c.surface != initiator.SurfaceSessionID {
+		return false
+	}
+	s.awaitingDelivery = c
+	return true
+}
+
 func (t *Translator) markDeliveredTurnRead(cmd agentproto.Command) ([][]byte, error) {
-	c := t.readCandidate
-	if c == nil || !c.completed || c.thread != cmd.Target.ThreadID || c.turn != cmd.Target.TurnID ||
+	c := t.readSync.awaitingDelivery
+	if c == nil || c.thread != cmd.Target.ThreadID || c.turn != cmd.Target.TurnID ||
 		c.surface != cmd.Origin.Surface || c.thread != t.currentThreadID {
 		return nil, nil
 	}
-	t.readCandidate = nil
+	t.readSync.awaitingDelivery = nil
 	id := t.NextRequest("thread-mark-read")
 	const method = "thread/readState/update"
 	raw, err := json.Marshal(map[string]any{

@@ -141,12 +141,7 @@ func (t *Translator) observeTurnStarted(message map[string]any) Result {
 	pendingRemoteSurface := t.pendingRemoteTurnByThread[threadID]
 	pendingLocal := t.pendingLocalTurnByThread[threadID]
 	initiator := t.resolveTurnInitiator(threadID, turnID, trafficClass)
-	if !t.readCandidate.subagentTurn(threadID, turnID, initiator, message) {
-		t.readCandidate = nil
-		if threadID != "" && turnID != "" && initiator.Kind == agentproto.InitiatorRemoteSurface && initiator.SurfaceSessionID != "" {
-			t.readCandidate = &turnReadCandidate{thread: threadID, turn: turnID, surface: initiator.SurfaceSessionID}
-		}
-	}
+	t.readSync.start(threadID, turnID, initiator)
 	if turnID != "" {
 		t.turnInitiators[turnID] = initiator
 		t.activeTurnByThread[threadID] = turnID
@@ -322,15 +317,7 @@ func (t *Translator) observeTurnCompleted(message map[string]any) Result {
 		}
 		event.Problem = &problemCopy
 	}
-	if c := t.readCandidate; c != nil && !c.subagentTurn(threadID, turnID, initiator, message) {
-		if c.thread == threadID && c.turn == turnID && c.surface == initiator.SurfaceSessionID &&
-			c.revision != "" && !c.completed && lookupString(message, "params", "turn", "status") == "completed" &&
-			lookupAny(message, "params", "turn", "error") == nil {
-			c.completed = true
-			event.CanMarkRead = true
-		} else {
-			t.readCandidate = nil
-		}
-	}
+	success := lookupString(message, "params", "turn", "status") == "completed" && lookupAny(message, "params", "turn", "error") == nil
+	event.CanMarkRead = t.readSync.finish(threadID, turnID, initiator, success)
 	return Result{Events: []agentproto.Event{event}}
 }

@@ -22,11 +22,13 @@ func (a *App) markDeliveredTurnReadLocked(r finalDeliveryRecord) {
 	if wait, reason := a.finalDeliveryEligibilityLocked(r); wait || reason != "" || a.knownFeishuRecall(r.GatewayID, r.SourceMessageID) {
 		return
 	}
+	// A follow-up may be queued, dispatching, or running. Only Codex can
+	// atomically check that this answer's read revision still applies.
 	surface := a.service.Surface(r.SurfaceID)
 	inst := a.service.Instance(b.InstanceID)
 	if surface.AttachedInstanceID != b.InstanceID || surface.ProductMode != state.ProductModeNormal ||
-		surface.ActiveQueueItemID != "" || len(surface.QueuedQueueItemIDs) != 0 || surface.PendingHeadless != nil ||
-		inst == nil || !inst.Online || !inst.Managed || inst.Source != "headless" || inst.Backend != agentproto.BackendCodex || inst.ActiveTurnID != "" {
+		surface.PendingHeadless != nil ||
+		inst == nil || !inst.Online || !inst.Managed || inst.Source != "headless" || inst.Backend != agentproto.BackendCodex {
 		return
 	}
 	cmd := agentproto.Command{Kind: agentproto.CommandThreadFinalDelivered, CommandID: a.nextCommandID(),

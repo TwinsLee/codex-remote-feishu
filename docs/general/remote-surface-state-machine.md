@@ -2,7 +2,7 @@
 
 > Type: `general`
 > Updated: `2026-12-29`
-> Summary: 明确飞书私聊送达后只同步主会话已读，区分已确认的子代理活动和独立新输入。
+> Summary: 飞书私聊按主会话的轮次、原始未读版本和完整回执同步已读，连续输入不阻塞同步。
 > 1. visible 但 contract mismatch 的 workspace/session 仍然可见，不会再被 `/list`、`/use`、workspace recency、target picker 直接吞掉；
 > 2. 这些 mismatch 候选不会再假装“可直接接管”；
 > 3. detached `/use`、headless exact-thread restore、workspace attach、startup resume、`/mode` backend switch、`/claudeprofile`、`/codexprofile`、`/opencodeprofile` 现在都会统一先判定 `attach visible compatible / reuse managed compatible / restart managed incompatible / fresh-start matching headless / reject`，而不是各自维护平行 continuation；
@@ -210,9 +210,9 @@ Feishu 群聊 surface 之上现在还有一层 room context coordination record�
 - 自动重试使用退避，从回执创建起最多 50 分钟；不依赖健康投影必须为 `connected`。进程内双时钟限制预算，观察到墙钟回拨即停止自动重试；重启只恢复仍在窗口内且原目标仍有效的输出，不启动或重选旧会话。飞书 UUID 去重范围为一小时，不能据此承诺跨任意时钟变化的无限期 exactly-once。
 - `/detach`、清空目标、`/use` 或 backend/profile/workspace 变更会停止不再匹配的待发输出。群聊其他成员仅发消息或 `/status` 不会改变原收件地址，也不会取消答复。bot identity remove/replace 在持久清理阶段确认取消旧输出，写失败阻止身份事务继续；同槽位重建同 AppID 不能复活旧记录。已经发到网络的请求无法撤回，晚到 ACK 只保存投递事实，不重建被清理的卡片 owner。
 - 成功 ACK 后仅清除这条 final 尚未投递的对应失败通知，保留其他错误与已经发出的历史告警。原有主卡 second-chance preview patch 保留；补投不会给旧按钮盖上新 lifecycle，也不补投审批、选择、进度或其他 UI 事件。
-- 托管 Codex 的飞书私聊中，只有用户发起的这一轮明确成功，且唯一的最终答复首次投递时所有分段都已取得消息 ID 并保存回执，才考虑将该会话标为已读。此时再次检查收件人、会话、实例、撤回和队列。发送成功不代表用户已查看飞书，飞书自己的未读状态不变。群聊、补投和历史回放均跳过。
-- 只有 Codex 在这一轮结束前报告首条未读恰好是本轮，才使用该次通知的版本号尝试一次。旧未读或手动未读保留到用户自行处理。状态不明、版本冲突或出现独立新一轮时放弃。桌面角标何时刷新由客户端决定。
-- 只同步主会话。主任务明确发起或再次联系的子代理，经[轮次归属核对](relay-protocol-spec.md#49-内部通知-threadfinaldelivered)后，其启动、结束和未读变化不取消主会话这次同步。子代理不单独同步已读，进度和结果仍正常处理。其他会话、归属不明和用户新输入仍按原规则处理。
+- 托管 Codex 的飞书私聊中，只有用户发起的这一轮明确成功，且唯一的最终答复首次投递时所有分段都已取得消息 ID 并保存回执，才考虑将该会话标为已读。此时再次核对收件人、会话、实例、撤回及服务是否已切换。群聊、补投、历史回放和自动任务均跳过。送达不代表用户已查看，飞书自己的未读状态不变。
+- Codex 的已读操作作用于整个会话。只有首条未读就是本轮，才用[该轮原始版本号](relay-protocol-spec.md#49-内部通知-threadfinaldelivered)尝试一次。版本冲突时不刷新重试。保留更早的未读、手动未读和新结果。
+- 同一私聊继续输入时，下一条排队、派发或开始执行都不取消上一轮的同步。只有主会话的对应轮次可获得已读通知。其他会话的未读变化和子代理执行不参与判定，进度和结果照常处理。
 - 待发回执最多 256 条；终态仅保留轻量去重回执，后续写入时按 2048 条 / 24 小时目标清理；state 文件限制 32 MiB。GC 不删除 inflight 回执，因此在飞记录可暂时超过清理目标。加载/持久化失败不视为送达，不覆盖损坏文件；修复后可重新加载。以上状态不占用执行队列，不阻止正常输入或改变恢复目标。
 
 ## 3. 当前状态机的五层结构与运行时 overlay
@@ -2069,7 +2069,7 @@ retained-offline overlay 额外规则：
 
 恢复会话时，刷新列表可以与第一条消息交错执行。无论刷新在消息发出前还是发出后到达，刷新成功或发送失败都不影响本轮归属，前一轮结束后下一条消息照常派发一次。见 `TestThreadRefreshKeepsPendingPrompt`。
 
-桌面已读同步不建立待处理任务、卡片或输入限制。除已确认的本轮子代理活动外，未读状态失效、新一轮开始或子进程重启即放弃旧候选，更新失败不重发答复，不改变队列、选择、建议生成或恢复行为。见 `TestFinalDeliveryReadState`。
+桌面已读同步不建立额外队列、卡片或输入限制。接管、目标切换或子进程重启后不沿用旧回执。若后一个结果先于前一个回执发布，旧版本失效，两轮可能都保留未读，用户可在桌面端自行查看。同步失败不重发答复，不改变队列、选择、建议或恢复行为。见 `TestFinalDeliveryReadState` 和 `TestReadSyncOverlappingDeliveries`。
 
 最终答复投递与执行状态分离：待补投、过期、写盘失败和等待原目标恢复均不占有 turn/queue/request gate；detach/use 与身份退休不会被补投撤销。ACK 丢失、逐段失败、身份退休失败重试、在飞通知清理和 GC 竞态由 `TestFinalDelivery*`、`TestReliableMessage*` 覆盖。
 

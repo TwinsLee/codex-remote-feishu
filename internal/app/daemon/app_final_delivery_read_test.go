@@ -30,22 +30,33 @@ func TestFinalDeliveryReadState(t *testing.T) {
 		want                   int
 	}{
 		{"delivered", current, "completed", 1},
+		{"queued_before_completion", current, "completed", 1},
+		{"queued_before_receipt", current, "completed", 1},
+		{"same_chat_running", current, "completed", 1},
+		{"same_chat_new_result", current, "completed", 0},
+		{"same_chat_manual", current, "completed", 0},
+		{"same_chat_wrong_surface", current, "completed", 0},
+		{"wrong_thread_snapshot", "", "completed", 0},
+		{"changed_twice_before_completion", current, "completed", 0},
+		{"duplicate_notification", current, "completed", 1},
+		{"missing_then_new_revision", `{"firstUnread":{"type":"turn","turnId":"turn-1"}}`, "completed", 0},
+		{"queue_backlog", current, "completed", 1},
 		{"three_subagents", current, "completed", 1},
 		{"reused_subagent", current, "completed", 1},
 		{"child_during_delivery", current, "completed", 1},
 		{"subagent_with_older", `{"firstUnread":{"type":"turn","turnId":"older"},"revision":"rev-1"}`, "completed", 0},
 		{"subagent_with_manual", current, "completed", 0},
 		{"subagent_with_next_turn", current, "completed", 0},
-		{"subagent_wrong_root", current, "completed", 0},
-		{"subagent_missing_root", current, "completed", 0},
-		{"subagent_wrong_parent_turn", current, "completed", 0},
-		{"subagent_wrong_completion", current, "completed", 0},
-		{"subagent_without_start", current, "completed", 0},
+		{"subagent_wrong_root", current, "completed", 1},
+		{"subagent_missing_root", current, "completed", 1},
+		{"subagent_wrong_parent_turn", current, "completed", 1},
+		{"subagent_wrong_completion", current, "completed", 1},
+		{"subagent_without_start", current, "completed", 1},
 		{"subagent_local_input", current, "completed", 0},
 		{"subagent_without_main_receipt", current, "completed", 0},
-		{"unannounced_thread", current, "completed", 0},
-		{"unrelated_read_change", current, "completed", 0},
-		{"unrelated_completion", current, "completed", 0},
+		{"unannounced_thread", current, "completed", 1},
+		{"unrelated_read_change", current, "completed", 1},
+		{"unrelated_completion", current, "completed", 1},
 		{"older", `{"firstUnread":{"type":"turn","turnId":"older"},"revision":"rev-1"}`, "completed", 0},
 		{"manual", manual, "completed", 0},
 		{"read", `{"firstUnread":null,"revision":"rev-0"}`, "completed", 0},
@@ -98,10 +109,24 @@ func TestFinalDeliveryReadState(t *testing.T) {
 					}
 				}
 			}
+			// A real second input, not a synthetic busy flag. Dispatch is normally
+			// emitted before the first answer is ACKed, but sent afterwards.
+			var followUp *agentproto.Command
+			capture := func(ev eventcontract.Event) {
+				if ev.Command != nil && ev.Command.Kind == agentproto.CommandPromptSend && ev.Command.Origin.MessageID == "om_next" {
+					followUp = ev.Command
+				}
+			}
+			enqueue := func() {
+				for _, ev := range svc.ApplySurfaceAction(control.Action{Kind: control.ActionTextMessage, SurfaceSessionID: sid, GatewayID: "app-1", ChatID: "oc_dm", ActorUserID: "ou_test", MessageID: "om_next", Text: "follow-up"}) {
+					capture(ev)
+				}
+			}
 			var finals []eventcontract.Event
 			feed := func(raw string) {
 				for _, native := range observe(raw).Events {
 					for _, ev := range svc.ApplyAgentEvent("inst", native) {
+						capture(ev)
 						if ev.Block != nil && ev.Block.Final {
 							finals = append(finals, ev)
 						}
@@ -110,6 +135,12 @@ func TestFinalDeliveryReadState(t *testing.T) {
 			}
 			feed(`{"method":"turn/started","params":{"threadId":"th","turn":{"id":"turn-1","rootTurnId":"turn-1","status":"inProgress"}}}`)
 			switch tc.name {
+			case "queued_before_completion", "queue_backlog":
+				// 2026-12-29: enqueue B while A is still running.
+				enqueue()
+				if len(svc.Surface(sid).QueuedQueueItemIDs) != 1 || followUp != nil {
+					t.Fatal("B did not queue behind A")
+				}
 			case "three_subagents", "subagent_with_older", "subagent_with_manual", "subagent_with_next_turn", "subagent_without_main_receipt":
 				replayParallelSubagents(feed)
 			case "subagent_local_input":
@@ -154,6 +185,16 @@ func TestFinalDeliveryReadState(t *testing.T) {
 			if tc.snapshot != "" {
 				feed(fmt.Sprintf(changed, tc.snapshot))
 			}
+			if tc.name == "wrong_thread_snapshot" {
+				feed(strings.Replace(fmt.Sprintf(changed, current), `"th"`, `"other"`, 1))
+			}
+			if tc.name == "duplicate_notification" || tc.name == "missing_then_new_revision" {
+				feed(fmt.Sprintf(changed, current))
+			}
+			if tc.name == "changed_twice_before_completion" {
+				feed(fmt.Sprintf(changed, manual))
+				feed(fmt.Sprintf(changed, strings.Replace(current, "rev-1", "rev-3", 1)))
+			}
 			feed(fmt.Sprintf(`{"method":"turn/completed","params":{"threadId":"th","turn":{"id":"turn-1","status":%q}}}`, tc.status))
 			if tc.status == "completed" && len(finals) != 1 {
 				t.Fatalf("got %d final blocks", len(finals))
@@ -176,6 +217,43 @@ func TestFinalDeliveryReadState(t *testing.T) {
 				return nil
 			}
 			switch tc.name {
+			case "duplicate_notification":
+				g.hook = func() { observe(fmt.Sprintf(changed, current)) }
+			case "queue_backlog":
+				g.hook = func() {
+					svc.ApplySurfaceAction(control.Action{Kind: control.ActionTextMessage, SurfaceSessionID: sid, GatewayID: "app-1", ChatID: "oc_dm", ActorUserID: "ou_test", MessageID: "om_third", Text: "one more"})
+					if len(svc.Surface(sid).QueuedQueueItemIDs) != 1 {
+						t.Fatal("no pending input behind B")
+					}
+				}
+			case "queued_before_receipt":
+				// 2026-12-29: A already completed; B arrives during the HTTP send.
+				g.hook = enqueue
+			case "same_chat_running", "same_chat_new_result", "same_chat_manual", "same_chat_wrong_surface":
+				g.hook = func() {
+					enqueue()
+					if followUp == nil {
+						t.Fatal("no follow-up dispatch")
+					}
+					prompt := *followUp
+					if tc.name == "same_chat_wrong_surface" {
+						prompt.Origin.Surface = "feishu:app-2:user:ou_test"
+					}
+					if _, err := tr.TranslateCommand(prompt); err != nil {
+						t.Fatal(err)
+					}
+					feed(`{"method":"turn/started","params":{"threadId":"th","turn":{"id":"turn-2","status":"inProgress"}}}`)
+					if svc.Instance("inst").ActiveTurnID != "turn-2" {
+						t.Fatal("B did not start")
+					}
+					if tc.name == "same_chat_new_result" {
+						// B was published. The first unread position still says A.
+						observe(fmt.Sprintf(changed, strings.Replace(current, "rev-1", "rev-2", 1)))
+					}
+					if tc.name == "same_chat_manual" {
+						observe(fmt.Sprintf(changed, manual))
+					}
+				}
 			case "child_during_delivery":
 				g.hook = func() {
 					observe(`{"method":"thread/readState/changed","params":{"threadId":"a","readState":{"firstUnread":null,"revision":"child-rev"}}}`)
@@ -216,6 +294,13 @@ func TestFinalDeliveryReadState(t *testing.T) {
 					}
 				} else if err != nil {
 					t.Fatal(err)
+				}
+			}
+			if strings.HasPrefix(tc.name, "queued_before_") {
+				s := svc.Surface(sid)
+				next := s.QueueItems[s.ActiveQueueItemID]
+				if followUp == nil || next == nil || next.SourceMessageID != "om_next" || next.Status != state.QueueItemDispatching {
+					t.Fatalf("B must still be dispatching, command=%v item=%+v", followUp != nil, next)
 				}
 			}
 			if len(frames) != tc.want {

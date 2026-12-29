@@ -30,6 +30,22 @@ func TestFinalDeliveryReadState(t *testing.T) {
 		want                   int
 	}{
 		{"delivered", current, "completed", 1},
+		{"three_subagents", current, "completed", 1},
+		{"reused_subagent", current, "completed", 1},
+		{"child_during_delivery", current, "completed", 1},
+		{"subagent_with_older", `{"firstUnread":{"type":"turn","turnId":"older"},"revision":"rev-1"}`, "completed", 0},
+		{"subagent_with_manual", current, "completed", 0},
+		{"subagent_with_next_turn", current, "completed", 0},
+		{"subagent_wrong_root", current, "completed", 0},
+		{"subagent_missing_root", current, "completed", 0},
+		{"subagent_wrong_parent_turn", current, "completed", 0},
+		{"subagent_wrong_completion", current, "completed", 0},
+		{"subagent_without_start", current, "completed", 0},
+		{"subagent_local_input", current, "completed", 0},
+		{"subagent_without_main_receipt", current, "completed", 0},
+		{"unannounced_thread", current, "completed", 0},
+		{"unrelated_read_change", current, "completed", 0},
+		{"unrelated_completion", current, "completed", 0},
 		{"older", `{"firstUnread":{"type":"turn","turnId":"older"},"revision":"rev-1"}`, "completed", 0},
 		{"manual", manual, "completed", 0},
 		{"read", `{"firstUnread":null,"revision":"rev-0"}`, "completed", 0},
@@ -92,7 +108,47 @@ func TestFinalDeliveryReadState(t *testing.T) {
 					}
 				}
 			}
-			feed(`{"method":"turn/started","params":{"threadId":"th","turn":{"id":"turn-1","status":"inProgress"}}}`)
+			feed(`{"method":"turn/started","params":{"threadId":"th","turn":{"id":"turn-1","rootTurnId":"turn-1","status":"inProgress"}}}`)
+			switch tc.name {
+			case "three_subagents", "subagent_with_older", "subagent_with_manual", "subagent_with_next_turn", "subagent_without_main_receipt":
+				replayParallelSubagents(feed)
+			case "subagent_local_input":
+				announceSubagent(feed, "turn-1", "a", "started")
+				if _, err := tr.ObserveClient([]byte(`{"id":"local","method":"turn/start","params":{"threadId":"a"}}`)); err != nil {
+					t.Fatal(err)
+				}
+				feed(childTurn("started", "a", "turn-1"))
+				if _, err := tr.ObserveClient([]byte(`{"id":"back","method":"thread/resume","params":{"threadId":"th"}}`)); err != nil {
+					t.Fatal(err)
+				}
+			case "subagent_wrong_completion":
+				announceSubagent(feed, "turn-1", "a", "started")
+				feed(childTurn("started", "a", "turn-1"))
+				feed(strings.Replace(childTurn("completed", "a", "turn-1"), "worker-a", "other", 1))
+			case "subagent_without_start":
+				announceSubagent(feed, "turn-1", "a", "started")
+				feed(childTurn("completed", "a", "turn-1"))
+			case "reused_subagent", "child_during_delivery":
+				announceSubagent(feed, "turn-1", "a", "interacted")
+				feed(childTurn("started", "a", "turn-1"))
+				if tc.name == "reused_subagent" {
+					feed(childTurn("completed", "a", "turn-1"))
+				}
+			case "subagent_wrong_root", "subagent_missing_root":
+				announceSubagent(feed, "turn-1", "a", "started")
+				rootID := "another"
+				if tc.name == "subagent_missing_root" {
+					rootID = ""
+				}
+				feed(childTurn("started", "a", rootID))
+			case "subagent_wrong_parent_turn":
+				announceSubagent(feed, "old", "a", "started")
+				feed(childTurn("started", "a", "turn-1"))
+			case "unannounced_thread":
+				feed(childTurn("started", "a", "turn-1"))
+			case "unrelated_completion":
+				feed(childTurn("completed", "a", "turn-1"))
+			}
 			feed(`{"method":"item/completed","params":{"threadId":"th","turnId":"turn-1","item":{"id":"msg","type":"agentMessage","phase":"final_answer","text":"answer"}}}`)
 			const changed = `{"method":"thread/readState/changed","params":{"threadId":"th","readState":%s}}`
 			if tc.snapshot != "" {
@@ -120,7 +176,16 @@ func TestFinalDeliveryReadState(t *testing.T) {
 				return nil
 			}
 			switch tc.name {
-			case "manual_during_send":
+			case "child_during_delivery":
+				g.hook = func() {
+					observe(`{"method":"thread/readState/changed","params":{"threadId":"a","readState":{"firstUnread":null,"revision":"child-rev"}}}`)
+					observe(childTurn("completed", "a", "turn-1"))
+				}
+			case "unrelated_read_change":
+				g.hook = func() {
+					observe(`{"method":"thread/readState/changed","params":{"threadId":"other","readState":{"firstUnread":null,"revision":"rev-2"}}}`)
+				}
+			case "manual_during_send", "subagent_with_manual":
 				g.hook = func() { observe(fmt.Sprintf(changed, manual)) }
 			case "changed_revision":
 				g.hook = func() { observe(fmt.Sprintf(changed, strings.ReplaceAll(current, "rev-1", "rev-2"))) }
@@ -128,13 +193,13 @@ func TestFinalDeliveryReadState(t *testing.T) {
 				g.hook = func() { tr.PrepareChildRestartRestorePolicy(nil) }
 			case "recalled_during_send":
 				a.gateway = recalledReadGateway{g}
-			case "next_turn":
+			case "next_turn", "subagent_with_next_turn":
 				g.hook = func() { observe(`{"method":"turn/started","params":{"threadId":"th","turn":{"id":"new"}}}`) }
 			case "reattached":
 				g.hook = func() { svc.Surface(sid).AttachedInstanceID = "other" }
 			case "partial":
 				g.failAt = 2
-			case "ambiguous":
+			case "ambiguous", "subagent_without_main_receipt":
 				g.noID = true
 			}
 			for _, ev := range finals {
@@ -142,7 +207,7 @@ func TestFinalDeliveryReadState(t *testing.T) {
 					ev.Block.Text = strings.Repeat("A long final answer paragraph.\n", 3000)
 				}
 				err := a.deliverUIEvent(ev)
-				if tc.name == "partial" || tc.name == "ambiguous" {
+				if tc.name == "partial" || tc.name == "ambiguous" || tc.name == "subagent_without_main_receipt" {
 					if err == nil {
 						t.Fatal("expected delivery failure")
 					}
@@ -159,8 +224,11 @@ func TestFinalDeliveryReadState(t *testing.T) {
 			if tc.want == 0 {
 				return
 			}
-			if len(g.accepted) < 2 {
+			if tc.name == "delivered" && len(g.accepted) < 2 {
 				t.Fatal("did not exercise multipart delivery")
+			}
+			if tc.name == "three_subagents" && len(g.accepted) != 1 {
+				t.Fatalf("expected one final message, got %d", len(g.accepted))
 			}
 			var req struct {
 				ID, Method string
@@ -178,4 +246,32 @@ func TestFinalDeliveryReadState(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Reduced from the 2026-12-29 trace. One remote turn announced A, B, C
+// separately. They finished C, A, B before the parent's unread notification.
+// Keep distinct thread and turn IDs and send all events through the service.
+func replayParallelSubagents(feed func(string)) {
+	for _, child := range []string{"a", "b", "c"} {
+		announceSubagent(feed, "turn-1", child, "started")
+		feed(childTurn("started", child, "turn-1"))
+	}
+	for _, child := range []string{"c", "a", "b"} {
+		announceSubagent(feed, "turn-1", child, "completed")
+		feed(childTurn("completed", child, "turn-1"))
+	}
+}
+
+func announceSubagent(feed func(string), parentTurn, child, kind string) {
+	for _, phase := range []string{"started", "completed"} {
+		feed(fmt.Sprintf(`{"method":"item/%s","params":{"threadId":"th","turnId":%q,"item":{"id":"activity-%s-%s","type":"subAgentActivity","kind":%q,"agentThreadId":%q}}}`, phase, parentTurn, child, kind, kind, child))
+	}
+}
+
+func childTurn(phase, child, root string) string {
+	status := "inProgress"
+	if phase == "completed" {
+		status = "completed"
+	}
+	return fmt.Sprintf(`{"method":"turn/%s","params":{"threadId":%q,"turn":{"id":"worker-%s","rootTurnId":%q,"status":%q,"error":null}}}`, phase, child, child, root, status)
 }

@@ -9,6 +9,7 @@ func (t *Translator) observeItemCompleted(message map[string]any) Result {
 	threadID := lookupString(message, "params", "threadId")
 	turnID := lookupString(message, "params", "turnId")
 	item := lookupMap(message, "params", "item")
+	t.readCandidate.observeSubagent(threadID, turnID, item)
 	itemID := choose(
 		xutil.LookupStringFromAny(item["id"]),
 		lookupString(message, "params", "itemId"),

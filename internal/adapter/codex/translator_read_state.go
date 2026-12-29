@@ -12,6 +12,46 @@ import (
 type turnReadCandidate struct {
 	thread, turn, surface, revision string
 	completed                       bool
+	// Only correlation IDs for this turn. Children never get read candidates.
+	subagents map[string]string // announced thread -> observed child turn
+}
+
+func (c *turnReadCandidate) observeSubagent(thread, turn string, item map[string]any) {
+	if c == nil || c.completed || item["type"] != "subAgentActivity" ||
+		(item["kind"] != "started" && item["kind"] != "interacted") {
+		return
+	}
+	if thread != c.thread || turn != c.turn {
+		return
+	}
+	child, _ := item["agentThreadId"].(string)
+	if strings.TrimSpace(child) == "" || child == thread {
+		return
+	}
+	if c.subagents == nil {
+		c.subagents = make(map[string]string)
+	}
+	if _, known := c.subagents[child]; !known {
+		c.subagents[child] = ""
+	}
+}
+
+// A shared root alone can also mean delegated work in another user thread.
+// Require the parent's announcement AND a matching root. Never mask new
+// local/remote input, or a completion for a different turn.
+func (c *turnReadCandidate) subagentTurn(thread, turn string, initiator agentproto.Initiator, message map[string]any) bool {
+	if c == nil || initiator.Kind != agentproto.InitiatorUnknown || turn == "" || turn == c.turn {
+		return false
+	}
+	observed, announced := c.subagents[thread]
+	if !announced || lookupString(message, "params", "turn", "rootTurnId") != c.turn {
+		return false
+	}
+	if message["method"] == "turn/started" {
+		c.subagents[thread] = turn
+		return true
+	}
+	return observed == turn
 }
 
 func (t *Translator) observeReadState(message map[string]any) {
@@ -19,9 +59,13 @@ func (t *Translator) observeReadState(message map[string]any) {
 	if c == nil {
 		return
 	}
+	thread := lookupString(message, "params", "threadId")
+	if c.subagents[thread] != "" {
+		return
+	}
 	state := lookupMap(message, "params", "readState")
 	revision := lookupString(state, "revision")
-	if c.revision != "" || lookupString(message, "params", "threadId") != c.thread ||
+	if c.revision != "" || thread != c.thread ||
 		lookupString(state, "firstUnread", "type") != "turn" ||
 		lookupString(state, "firstUnread", "turnId") != c.turn || strings.TrimSpace(revision) == "" {
 		t.readCandidate = nil

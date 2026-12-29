@@ -141,9 +141,11 @@ func (t *Translator) observeTurnStarted(message map[string]any) Result {
 	pendingRemoteSurface := t.pendingRemoteTurnByThread[threadID]
 	pendingLocal := t.pendingLocalTurnByThread[threadID]
 	initiator := t.resolveTurnInitiator(threadID, turnID, trafficClass)
-	t.readCandidate = nil
-	if threadID != "" && turnID != "" && initiator.Kind == agentproto.InitiatorRemoteSurface && initiator.SurfaceSessionID != "" {
-		t.readCandidate = &turnReadCandidate{thread: threadID, turn: turnID, surface: initiator.SurfaceSessionID}
+	if !t.readCandidate.subagentTurn(threadID, turnID, initiator, message) {
+		t.readCandidate = nil
+		if threadID != "" && turnID != "" && initiator.Kind == agentproto.InitiatorRemoteSurface && initiator.SurfaceSessionID != "" {
+			t.readCandidate = &turnReadCandidate{thread: threadID, turn: turnID, surface: initiator.SurfaceSessionID}
+		}
 	}
 	if turnID != "" {
 		t.turnInitiators[turnID] = initiator
@@ -320,7 +322,7 @@ func (t *Translator) observeTurnCompleted(message map[string]any) Result {
 		}
 		event.Problem = &problemCopy
 	}
-	if c := t.readCandidate; c != nil {
+	if c := t.readCandidate; c != nil && !c.subagentTurn(threadID, turnID, initiator, message) {
 		if c.thread == threadID && c.turn == turnID && c.surface == initiator.SurfaceSessionID &&
 			c.revision != "" && !c.completed && lookupString(message, "params", "turn", "status") == "completed" &&
 			lookupAny(message, "params", "turn", "error") == nil {

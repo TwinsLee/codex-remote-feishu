@@ -92,6 +92,7 @@ func (t *Translator) observeThreadSettingsUpdated(message map[string]any) Result
 		Kind:           agentproto.EventThreadSettingsUpdated,
 		ThreadID:       update.ThreadID,
 		ThreadSettings: update,
+		AccessMode:     observedCodexAccess(settings),
 	}}}
 }
 

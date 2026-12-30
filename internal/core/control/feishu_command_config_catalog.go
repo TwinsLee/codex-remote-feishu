@@ -225,8 +225,16 @@ func accessPageViewFromCommandConfigView(view FeishuCatalogConfigView) FeishuPag
 		return sealedCommandPageViewForDefinition(def, view, bodySections, noticeSections)
 	}
 	override := strings.TrimSpace(view.OverrideValue)
-	if agentproto.NormalizeAccessMode(override) == agentproto.AccessModeFullAccess {
-		override = "full"
+	if agentproto.NormalizeAccessMode(override) != "" {
+		override = agentproto.DisplayAccessModeShort(override)
+	}
+	if agentproto.NormalizeBackend(view.CatalogBackend) == agentproto.BackendCodex {
+		for i := range def.Options {
+			if def.Options[i].Value == "confirm" {
+				def.Options[i].Label = "人工审批"
+			}
+		}
+		def.Options = append(def.Options, commandOption("/access", "access", "auto", "自动审核", "需要审批时由 Codex 自动审核。"))
 	}
 	var modes, restore []CommandCatalogButton
 	for _, button := range choiceButtonsFromOptions(def.Options, override, "") {

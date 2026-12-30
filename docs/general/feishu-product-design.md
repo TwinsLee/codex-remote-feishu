@@ -1,8 +1,8 @@
 # Feishu 产品设计
 
 > Type: `general`
-> Updated: `2026-08-16`
-> Summary: 描述当前 Go 版本的 Feishu surface 行为，并补充 queued `APPLAUSE` 到 Codex UserShell 注入的产品语义、reaction 互斥和图片引用边界。
+> Updated: `2026-12-25`
+> Summary: 说明飞书交互和消息派发规则，包括 Codex 的人工审批、自动审核与完全访问。
 
 ## 1. 文档定位
 
@@ -147,6 +147,7 @@ canonical menu key 语法当前固定为：
 - `/use` <-> `use`
 - `/reasoning high` <-> `reasoning_high`
 - `/access confirm` <-> `access_confirm`
+- `/access auto` <-> `access_auto`（仅 Codex）
 - `/mode vscode` <-> `mode_vscode`
 - `/autowhip on` <-> `autowhip_on`
 - `/autocontinue on` <-> `autocontinue_on`
@@ -652,19 +653,11 @@ approval request 卡片当前按动态 option 渲染，常见选项包括：
 
 当前规则：
 
-- `/model`、`/reasoning`、`/access` 更新的是 surface 级 override
-- 这些覆盖只影响**之后从飞书发出的消息**
-- 已经入队的请求会继续使用它入队时冻结下来的配置
-- 覆盖不会同步回 VS Code
-- 覆盖会一直保留到：
-  - 你显式 `clear`
-  - `/detach`
-  - `/mode` 切换
-  - 系统因跨工作区切换或恢复链路而执行 detach-like 清理
-- 默认执行权限仍是 `full access`
-- `/access confirm` 或菜单 `access_confirm` 会把之后飞书发出的消息切到确认模式
-- `/access full` 或菜单 `access_full` 会恢复为全放行
-- `/access clear` 会清除 surface override，并回到默认的 `full access`
+- 模型和推理设置遵循当前机器人的配置。权限覆盖属于当前飞书会话，随该会话恢复，不修改同一机器人的其他窗口。
+- 权限变更只影响之后从飞书新发的消息。已入队的请求沿用入队时的设置。
+- Codex 的 `/access confirm` 或 `access_confirm` 明确选择人工审批。`/access auto` 或 `access_auto` 选择自动审核。两者都允许工作区写入，仅在需要审批时区分审批人。
+- `/access full` 或 `access_full` 选择完全访问。`/access clear` 仅清除覆盖，恢复有效默认值。没有其他设置时，独立运行的 Codex 默认使用完全访问。VS Code 没有覆盖时沿用客户端设置。
+- Claude 和 OpenCode 不提供自动审核选项。
 
 ## 6. 图片语义
 

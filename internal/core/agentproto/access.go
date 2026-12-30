@@ -5,6 +5,7 @@ import "strings"
 const (
 	AccessModeFullAccess  = "full_access"
 	AccessModeConfirm     = "confirm"
+	AccessModeAutoReview  = "auto_review"
 	AccessModeAcceptEdits = "accept_edits"
 )
 
@@ -15,6 +16,8 @@ func NormalizeAccessMode(value string) string {
 		return AccessModeFullAccess
 	case "accept edits", "acceptedits", "accept_edits", "accept-edits":
 		return AccessModeAcceptEdits
+	case "auto", "auto-review", AccessModeAutoReview:
+		return AccessModeAutoReview
 	case "confirm", "approval", "approve", "ask", "on-request", "on_request",
 		"workspace-write", "workspace_write", "workspacewrite":
 		return AccessModeConfirm
@@ -32,7 +35,7 @@ func EffectiveAccessMode(value string) string {
 
 func ApprovalPolicyForAccessMode(value string) string {
 	switch EffectiveAccessMode(value) {
-	case AccessModeConfirm, AccessModeAcceptEdits:
+	case AccessModeConfirm, AccessModeAutoReview, AccessModeAcceptEdits:
 		return "on-request"
 	default:
 		return "never"
@@ -41,7 +44,7 @@ func ApprovalPolicyForAccessMode(value string) string {
 
 func ThreadSandboxForAccessMode(value string) string {
 	switch EffectiveAccessMode(value) {
-	case AccessModeConfirm, AccessModeAcceptEdits:
+	case AccessModeConfirm, AccessModeAutoReview, AccessModeAcceptEdits:
 		return "workspace-write"
 	default:
 		return "danger-full-access"
@@ -50,7 +53,7 @@ func ThreadSandboxForAccessMode(value string) string {
 
 func TurnSandboxPolicyForAccessMode(value string) map[string]any {
 	switch EffectiveAccessMode(value) {
-	case AccessModeConfirm, AccessModeAcceptEdits:
+	case AccessModeConfirm, AccessModeAutoReview, AccessModeAcceptEdits:
 		return map[string]any{"type": "workspaceWrite"}
 	default:
 		return map[string]any{"type": "dangerFullAccess"}
@@ -63,6 +66,8 @@ func DisplayAccessModeShort(value string) string {
 		return "accept-edits"
 	case AccessModeConfirm:
 		return "confirm"
+	case AccessModeAutoReview:
+		return "auto"
 	default:
 		return "full"
 	}

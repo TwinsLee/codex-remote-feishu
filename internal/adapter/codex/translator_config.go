@@ -40,21 +40,36 @@ func extractObservedConfig(params map[string]any) (model, effort, access, planMo
 		lookupString(params, "config", "reasoning_effort"),
 		xutil.LookupStringFromAny(params["effort"]),
 	)
-	access = chooseObservedAccessMode(
-		xutil.LookupStringFromAny(params["approvalPolicy"]),
-		xutil.LookupStringFromAny(params["sandbox"]),
-		lookupString(params, "sandboxPolicy", "type"),
-		lookupString(params, "config", "approval_policy"),
-		lookupString(params, "config", "sandbox"),
-	)
+	access = observedCodexAccess(params)
 	planMode = normalizeObservedPlanMode(lookupString(params, "collaborationMode", "mode"))
 	return model, effort, access, planMode
 }
 
-func chooseObservedAccessMode(values ...string) string {
-	for _, value := range values {
-		if normalized := agentproto.NormalizeAccessMode(value); normalized != "" {
-			return normalized
+// Approval policy alone does not identify a mode. An on-request session
+// can be reviewed by either the user or Codex, and never can be read-only.
+func observedCodexAccess(params map[string]any) string {
+	policy := choose(xutil.LookupStringFromAny(params["approvalPolicy"]), lookupString(params, "config", "approval_policy"))
+	sandbox := choose(
+		lookupString(params, "sandboxPolicy", "type"),
+		lookupString(params, "sandbox", "type"),
+		xutil.LookupStringFromAny(params["sandbox"]),
+		lookupString(params, "config", "sandbox_mode"),
+		lookupString(params, "config", "sandbox"),
+	)
+	switch agentproto.NormalizeAccessMode(sandbox) {
+	case agentproto.AccessModeFullAccess:
+		if policy == "never" {
+			return agentproto.AccessModeFullAccess
+		}
+	case agentproto.AccessModeConfirm:
+		if policy != "on-request" {
+			return ""
+		}
+		switch choose(xutil.LookupStringFromAny(params["approvalsReviewer"]), lookupString(params, "config", "approvals_reviewer")) {
+		case "user":
+			return agentproto.AccessModeConfirm
+		case "auto_review", "guardian_subagent":
+			return agentproto.AccessModeAutoReview
 		}
 	}
 	return ""
@@ -70,9 +85,29 @@ func applyPromptOverridesToThreadStart(params map[string]any, overrides agentpro
 		configMap["reasoning_effort"] = overrides.ReasoningEffort
 		params["config"] = configMap
 	}
-	if agentproto.NormalizeAccessMode(overrides.AccessMode) != "" {
-		params["approvalPolicy"] = agentproto.ApprovalPolicyForAccessMode(overrides.AccessMode)
-		params["sandbox"] = agentproto.ThreadSandboxForAccessMode(overrides.AccessMode)
+	applyCodexAccess(params, overrides.AccessMode, false)
+}
+
+// The reviewer is independent of approvalPolicy. Explicit modes must replace
+// any reviewer saved on the thread or inherited from a local client template.
+func applyCodexAccess(params map[string]any, value string, turn bool) {
+	mode := agentproto.NormalizeAccessMode(value)
+	if mode == "" {
+		return
+	}
+	params["approvalPolicy"] = agentproto.ApprovalPolicyForAccessMode(mode)
+	if turn {
+		params["sandboxPolicy"] = agentproto.TurnSandboxPolicyForAccessMode(mode)
+	} else {
+		params["sandbox"] = agentproto.ThreadSandboxForAccessMode(mode)
+	}
+	switch mode {
+	case agentproto.AccessModeAutoReview:
+		params["approvalsReviewer"] = "auto_review"
+	case agentproto.AccessModeConfirm:
+		params["approvalsReviewer"] = "user"
+	default:
+		delete(params, "approvalsReviewer")
 	}
 }
 
@@ -176,10 +211,7 @@ func applyPromptOverridesToTurnStart(template map[string]any, overrides agentpro
 		}
 		template["collaborationMode"] = collaborationMode
 	}
-	if agentproto.NormalizeAccessMode(overrides.AccessMode) != "" {
-		template["approvalPolicy"] = agentproto.ApprovalPolicyForAccessMode(overrides.AccessMode)
-		template["sandboxPolicy"] = agentproto.TurnSandboxPolicyForAccessMode(overrides.AccessMode)
-	}
+	applyCodexAccess(template, overrides.AccessMode, true)
 }
 
 func applyCodexResumePolicyToTurnStart(template map[string]any, policy *agentproto.CodexResumePolicy) {
@@ -242,6 +274,11 @@ func normalizeOverridePlanMode(value string) string {
 
 func normalizeThreadStartParams(params map[string]any) map[string]any {
 	normalized := xutil.CloneMap(params)
+	// This is a reusable template, not the settings of the next thread.
+	delete(normalized, "approvalsReviewer")
+	if cfg, ok := normalized["config"].(map[string]any); ok {
+		delete(cfg, "approvals_reviewer")
+	}
 	delete(normalized, "ephemeral")
 	delete(normalized, "persistExtendedHistory")
 	setDefault(normalized, "cwd", nil)
@@ -263,6 +300,7 @@ func normalizeTurnStartTemplate(params map[string]any) map[string]any {
 	for _, key := range []string{
 		"cwd",
 		"approvalPolicy",
+		"approvalsReviewer",
 		"sandboxPolicy",
 		"model",
 		"effort",

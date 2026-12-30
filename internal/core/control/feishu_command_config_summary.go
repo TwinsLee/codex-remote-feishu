@@ -3,6 +3,7 @@ package control
 import (
 	"strings"
 
+	"github.com/kxn/codex-remote-feishu/internal/core/agentproto"
 	"github.com/kxn/codex-remote-feishu/internal/core/state"
 )
 
@@ -75,7 +76,16 @@ func commandConfigBaseSummarySections(view FeishuCatalogConfigView) []FeishuCard
 	case FeishuCommandReasoning:
 		return promptValueCardSections(view)
 	case FeishuCommandAccess:
+		codex := agentproto.NormalizeBackend(view.CatalogBackend) == agentproto.BackendCodex
+		if codex {
+			view.EffectiveValue = codexAccessLabel(view.EffectiveValue)
+			view.OverrideValue = codexAccessLabel(view.OverrideValue)
+			view.CurrentValue = codexAccessLabel(view.CurrentValue)
+		}
 		sections := promptValueCardSections(view)
+		if codex && !view.Sealed {
+			sections = append(sections, singleValueCardSection("审批方式", "人工审批由你确认。自动审核由 Codex 决定，可能直接放行或拒绝。两者都允许在工作区内写入。"))
+		}
 		if observed := strings.TrimSpace(view.CurrentValue); observed != "" {
 			sections = append(sections, singleValueCardSection("当前会话权限（最近观察）", observed))
 		}
@@ -96,6 +106,17 @@ func commandConfigBaseSummarySections(view FeishuCatalogConfigView) []FeishuCard
 		return []FeishuCardTextSection{singleValueCardSection("当前", commandDisplayValue(view.CurrentValue, "normal"))}
 	default:
 		return nil
+	}
+}
+
+func codexAccessLabel(value string) string {
+	switch agentproto.NormalizeAccessMode(value) {
+	case agentproto.AccessModeAutoReview:
+		return "自动审核（auto）"
+	case agentproto.AccessModeConfirm:
+		return "人工审批（confirm）"
+	default:
+		return value
 	}
 }
 

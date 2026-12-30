@@ -119,7 +119,7 @@ func TestTranslatePromptSendConfirmAccessModeOverridesPolicies(t *testing.T) {
 		t.Fatalf("unmarshal thread/start: %v", err)
 	}
 	params, _ := threadStart["params"].(map[string]any)
-	if params["approvalPolicy"] != "on-request" || params["sandbox"] != "workspace-write" {
+	if params["approvalPolicy"] != "on-request" || params["sandbox"] != "workspace-write" || params["approvalsReviewer"] != "user" {
 		t.Fatalf("expected confirm mode on thread/start, got %#v", params)
 	}
 
@@ -135,7 +135,7 @@ func TestTranslatePromptSendConfirmAccessModeOverridesPolicies(t *testing.T) {
 		t.Fatalf("unmarshal followup turn/start: %v", err)
 	}
 	turnParams, _ := turnStart["params"].(map[string]any)
-	if turnParams["approvalPolicy"] != "on-request" || !reflect.DeepEqual(turnParams["sandboxPolicy"], map[string]any{"type": "workspaceWrite"}) {
+	if turnParams["approvalPolicy"] != "on-request" || turnParams["approvalsReviewer"] != "user" || !reflect.DeepEqual(turnParams["sandboxPolicy"], map[string]any{"type": "workspaceWrite"}) {
 		t.Fatalf("expected confirm mode on followup turn/start, got %#v", turnParams)
 	}
 }
@@ -235,7 +235,7 @@ func TestTranslatePromptSendPlanModeOffMapsToUpstreamDefaultMode(t *testing.T) {
 func TestObserveClientTurnStartReportsObservedAccessMode(t *testing.T) {
 	tr := NewTranslator("inst-1")
 
-	result, err := tr.ObserveClient([]byte(`{"method":"turn/start","params":{"threadId":"thread-1","cwd":"/tmp/project","approvalPolicy":"on-request","sandboxPolicy":{"type":"workspaceWrite"}}}`))
+	result, err := tr.ObserveClient([]byte(`{"method":"turn/start","params":{"threadId":"thread-1","cwd":"/tmp/project","approvalPolicy":"on-request","approvalsReviewer":"user","sandboxPolicy":{"type":"workspaceWrite"}}}`))
 	if err != nil {
 		t.Fatalf("observe client turn/start: %v", err)
 	}

@@ -142,3 +142,17 @@ func TestDaemonRejectsUnstampedMenuNavigationCardAndShowsExpiredNotice(t *testin
 		t.Fatalf("expected unstamped callback notice to mention /menu, got %#v", delta)
 	}
 }
+
+func TestDaemonRejectsStaleAutomaticReviewCard(t *testing.T) {
+	gateway := &recordingGateway{}
+	app := New(":0", ":0", gateway, agentproto.ServerIdentity{PID: 42, StartedAt: time.Now()})
+	seedAttachedSurfaceForInboundTests(app)
+	id := "feishu:app-1:chat:1"
+	app.service.Surface(id).PromptOverride.AccessMode = agentproto.AccessModeConfirm
+	before := len(gateway.operations)
+	app.HandleAction(context.Background(), control.Action{Kind: control.ActionAccessCommand, Text: "/access auto", SurfaceSessionID: id, ChatID: "chat-1", ActorUserID: "user-1", CatalogFamilyID: control.FeishuCommandAccess, CatalogBackend: agentproto.BackendCodex, Inbound: &control.ActionInboundMeta{CardCallback: true, CardDaemonLifecycleID: "older-life"}})
+	if got := app.service.Surface(id).PromptOverride.AccessMode; got != agentproto.AccessModeConfirm {
+		t.Fatalf("stale card changed access to %q", got)
+	}
+	assertSingleRejectedNotice(t, gateway.operations[before:], "旧卡片已过期", "请回到当前活跃卡继续")
+}

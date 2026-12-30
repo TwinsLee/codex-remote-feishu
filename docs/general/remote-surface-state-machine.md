@@ -2,7 +2,7 @@
 
 > Type: `general`
 > Updated: `2026-12-30`
-> Summary: 说明飞书审批与自动审核的会话边界，以及私聊完整送达后按原始未读版本同步已读的规则。
+> Summary: 说明会话权限与审批、私聊送达后的已读同步，以及停服时的连接核对和超时清理。
 > 1. visible 但 contract mismatch 的 workspace/session 仍然可见，不会再被 `/list`、`/use`、workspace recency、target picker 直接吞掉；
 > 2. 这些 mismatch 候选不会再假装“可直接接管”；
 > 3. detached `/use`、headless exact-thread restore、workspace attach、startup resume、`/mode` backend switch、`/claudeprofile`、`/codexprofile`、`/opencodeprofile` 现在都会统一先判定 `attach visible compatible / reuse managed compatible / restart managed incompatible / fresh-start matching headless / reject`，而不是各自维护平行 continuation；
@@ -198,6 +198,8 @@ Feishu 群聊 surface 之上现在还有一层 room context coordination record�
 - 已接管 workspace 但未选 thread 的 `R1 AttachedUnbound`、`R5 NewThreadReady`、仍保留恢复目标的 latent `R0` 均可收到提醒；不能单凭 `SelectedThreadID == ""` 判断已 detach。空 `PendingHeadless` 占位不算工作目标。
 - 停服开始时在 `a.mu` 下同时完成资格判断、gateway / 收件地址快照和 notice projection。发送 worker 只执行冻结的 outbound operations，不重新解析 service 路由、不更新 surface 消息历史，也不触发恢复、改绑或清理持久化目标。
 - 按 gateway 分组投递：不同 bot 并行，同 bot 内保序；发送与 wrapper drain 同时开始，gateway 保持到投递完成或共同截止。每条通知最多等待两秒；停服从开始共用默认四秒等待预算，drain / gateway stop / headless graceful wait 不再各自累加完整超时。
+- 停服后不再派发新任务。收到退出信号时，入站队列继续处理连接断开通知，直到托管实例退出等待结束，再由 `stopIngressPump` 关闭。此时断开只更新连接记录，不触发会话恢复或重新派发。
+- 退出等待使用停服时记录的实例编号和连接编号。过期的断开通知不能清除新连接，替换连接不继承旧连接的等待和超时处理。仍未断开的连接共用最多三秒的等待时间，受停服总预算限制。超时清理前再次核对连接，并记录清理前是否观测到进程存活；清理成功也可能表示进程已经退出。
 - 通知是 best-effort，缺少收件地址、截止前未能尝试、成功与失败均记录日志，不为通知失败重放业务请求。重复 `Shutdown` 不重复发送。四秒是共享等待预算，进程强制回收确认和文件/系统调用仍同步完成，不通过遗留 kill goroutine 换取硬性返回时间。
 - 此策略不改变启动恢复通知、session/workspace owner、队列、草稿、callback freshness 或显式 detach 的持久化合同。
 
